@@ -7,9 +7,9 @@ header("Content-Type: text/plain");
 echo "=== Yuvalay MakerSpace Database Setup ===\n";
 
 $host = "127.0.0.1";
-$port = "3307";
+$port = "3306";
 $username = "root";
-$password = "";
+$password = "Krish@23072006";
 $db_name = "yuvalay_db";
 
 try {
@@ -39,10 +39,19 @@ try {
     foreach ($queries as $query) {
         $trimmed = trim($query);
         if (!empty($trimmed)) {
-            $pdo->exec($trimmed);
+            try {
+                $pdo->exec($trimmed);
+            } catch (PDOException $e) {
+                // Ignore "Duplicate column name" (SQLSTATE[42S21]) or similar table/column already exists errors
+                if ($e->getCode() == '42S21' || strpos($e->getMessage(), 'Duplicate column name') !== false) {
+                    echo "Notice: Column already exists, skipping query.\n";
+                } else {
+                    throw $e;
+                }
+            }
         }
     }
-    echo "Schema executed successfully. Tables created.\n";
+    echo "Schema executed. Tables and structures verified.\n";
 
     // Disable Foreign Key checks for clean truncation during seed
     $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");
@@ -56,7 +65,7 @@ try {
     
     if (!$admin) {
         $pwdHash = password_hash("admin123", PASSWORD_DEFAULT);
-        $ins = $pdo->prepare("INSERT INTO users (name, email, mobile, password_hash, role, status) VALUES (:name, :email, :mobile, :pwd, 'admin', 'approved')");
+        $ins = $pdo->prepare("INSERT INTO users (name, email, mobile, password_hash, role, status, email_verified, is_verified) VALUES (:name, :email, :mobile, :pwd, 'admin', 'approved', 1, 1)");
         $ins->execute([
             'name' => 'Yuvalay Admin',
             'email' => $adminEmail,
@@ -94,7 +103,7 @@ try {
         'contact_phone' => ['+91 98765 43210', 'Contact'],
         'contact_email' => ['contact@yuvalaymakerspace.org', 'Contact'],
         'contact_address' => ['Yuvalay MakerSpace, 3rd Floor, Technology Tower, Alkapuri, Vadodara, Gujarat - 390007', 'Contact'],
-        'contact_map' => ['https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.012351280385!2d73.1895781!3d22.3153664!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc88dfc5c7865%3A0xa6ebbb363a0d5b!2sVadodara%2C%20Gujarat!5e0!3m2!1sen!2sin!4v1700000000000!5m2!1sen!2sin', 'Contact'],
+        'contact_map' => ['https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.673849509618!2d73.15170067520448!3d22.290656679704256!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc8847871b69d%3A0x608e6f1f58999818!2sYuvalay!5e0!3m2!1sen!2sin!4v1719345000000!5m2!1sen!2sin', 'Contact'],
         'contact_hours' => ['Tuesday - Sunday: 10:00 AM - 08:00 PM (Monday Closed)', 'Contact'],
         
         // Social Links
@@ -119,7 +128,7 @@ try {
     $slides = [
         ['image_url' => 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=1200&q=80', 'title' => 'Advanced Robotics Lab', 'subtitle' => 'Build high-performance automation hardware with expert guidance.', 'display_order' => 1],
         ['image_url' => 'https://images.unsplash.com/photo-1517059224940-d4af9eec41b7?auto=format&fit=crop&w=1200&q=80', 'title' => 'Electronics Workbench', 'subtitle' => 'Design, solder, and debug custom circuit boards.', 'display_order' => 2],
-        ['image_url' => 'https://images.unsplash.com/photo-1615840287214-7fe58a8f3685?auto=format&fit=crop&w=1200&q=80', 'title' => '3D Printing Zone', 'subtitle' => 'Turn digital CAD files into tangible objects in hours.', 'display_order' => 3],
+        ['image_url' => 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80', 'title' => '3D Printing Zone', 'subtitle' => 'Turn digital CAD files into tangible objects in hours.', 'display_order' => 3],
         ['image_url' => 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1200&q=80', 'title' => 'Student Collaborations', 'subtitle' => 'Share ideas, learn together, and build impactful systems.', 'display_order' => 4],
     ];
     $insSlide = $pdo->prepare("INSERT INTO homepage_slides (image_url, title, subtitle, display_order) VALUES (:img, :title, :sub, :ord)");
@@ -283,7 +292,7 @@ try {
     $pdo->exec("TRUNCATE TABLE gallery");
     $gallery = [
         ['media_url' => 'https://images.unsplash.com/photo-1581092921461-eab62e97a780?auto=format&fit=crop&w=600&q=80', 'media_type' => 'image', 'caption' => 'Electronics diagnostics workbench with multimeters & signal generators.', 'category' => 'Electronics'],
-        ['media_url' => 'https://images.unsplash.com/photo-1615840287214-7fe58a8f3685?auto=format&fit=crop&w=600&q=80', 'media_type' => 'image', 'caption' => 'FDM 3D printers rendering custom prototyping enclosures.', 'category' => '3D Printing'],
+        ['media_url' => 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=600&q=80', 'media_type' => 'image', 'caption' => 'FDM 3D printers rendering custom prototyping enclosures.', 'category' => '3D Printing'],
         ['media_url' => 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=600&q=80', 'media_type' => 'image', 'caption' => 'Collaboration table where hackers pitch ideas during Gujarat Hackathon.', 'category' => 'General'],
         ['media_url' => 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=600&q=80', 'media_type' => 'image', 'caption' => 'Mentorship circle mapping out logic for rural irrigation sensors.', 'category' => 'Robotics']
     ];
@@ -305,6 +314,23 @@ try {
     // Run CMS Migrations and Seeding
     echo "\nRunning CMS tables migrations & seeds...\n";
     require_once __DIR__ . '/database/migrations.php';
+
+    // Clear active server-side PHP session files
+    $sessionPath = session_save_path();
+    if (empty($sessionPath)) {
+        $sessionPath = sys_get_temp_dir();
+    }
+    if ($sessionPath && is_dir($sessionPath)) {
+        echo "Clearing active sessions to start fresh...\n";
+        $files = glob($sessionPath . '/sess_*');
+        if ($files) {
+            foreach ($files as $file) {
+                if (is_file($file)) {
+                    @unlink($file);
+                }
+            }
+        }
+    }
 
     echo "\nDatabase initialized successfully!\n";
     echo "Default Super Admin Credentials:\n";

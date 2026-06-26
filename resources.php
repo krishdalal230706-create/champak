@@ -4,11 +4,13 @@
  */
 require_once __DIR__ . '/includes/header.php';
 
+$has_premium_access = ($is_logged_in && (($membership_status === 'active' && in_array($membership_type, ['maker_pro', 'workstation_pro'])) || $is_admin || $can_edit));
+
 // Fetch Resources
 $resources = [];
 $categories = [
-    'Electronics', 'Robotics', '3D Printing', 'Programming', 
-    'Cybersecurity', 'IoT', 'AI & ML', 'Mechanical Design'
+    'Programming', 'Robotics', 'Electronics', 'AI & Machine Learning', 
+    'IoT', 'CAD Design', 'UI/UX'
 ];
 
 if ($conn) {
@@ -113,9 +115,15 @@ if (empty($resources)) {
             <span class="text-xs text-gray-500 font-bold"><i class="fa-solid fa-cloud-arrow-down mr-1"></i> <span id="download_count_<?php echo $res['id']; ?>"><?php echo intval($res['downloads_count'] ?? 0); ?></span> DLs</span>
             <div class="flex items-center gap-2">
               <button onclick="shareResource('<?php echo htmlspecialchars($res['title']); ?>')" class="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white transition-colors" title="Share Guide"><i class="fa-solid fa-share-nodes text-sm"></i></button>
-              <a href="<?php echo htmlspecialchars($res['file_url']); ?>" download onclick="handleDownload(<?php echo $res['id']; ?>)" class="px-4 py-2.5 rounded-xl bg-[#8DC63F] hover:bg-[#73a11c] text-brandBlack font-bold text-xs shadow-lg shadow-brandGreen/10 flex items-center gap-1.5 transition-all">
-                <i class="fa-solid fa-download"></i> Download
-              </a>
+              <?php if ($has_premium_access): ?>
+                <a href="<?php echo htmlspecialchars($res['file_url']); ?>" download onclick="handleDownload(<?php echo $res['id']; ?>)" class="px-4 py-2.5 rounded-xl bg-[#8DC63F] hover:bg-[#73a11c] text-brandBlack font-bold text-xs shadow-lg shadow-brandGreen/10 flex items-center gap-1.5 transition-all">
+                  <i class="fa-solid fa-download"></i> Download
+                </a>
+              <?php else: ?>
+                <button onclick="showPremiumLockModal()" class="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-red-400 hover:bg-red-500/10 font-bold text-xs flex items-center gap-1.5 transition-all" title="Premium Access Required">
+                  <i class="fa-solid fa-lock"></i> Unlock
+                </button>
+              <?php endif; ?>
             </div>
           </div>
 
@@ -296,6 +304,36 @@ if (empty($resources)) {
             .catch(err => console.error(err));
         });
     }
+</script>
+
+<!-- Premium Lock Modal (Hidden by default) -->
+<div id="premiumLockModal" class="fixed inset-0 bg-[#090909]/80 backdrop-blur-sm z-[9999] hidden flex items-center justify-center p-4">
+  <div class="bg-[#151515] border border-white/10 w-full max-w-md rounded-[32px] overflow-hidden shadow-2xl flex flex-col p-8 text-center space-y-6">
+    <div class="w-16 h-16 bg-red-500/10 text-red-500 rounded-2xl flex items-center justify-center text-2xl mx-auto border border-red-500/20">
+      <i class="fa-solid fa-lock text-red-400"></i>
+    </div>
+    <div class="space-y-2">
+      <h3 class="text-xl font-extrabold text-white font-['Outfit']">Premium Resource Locked</h3>
+      <p class="text-xs text-gray-400 leading-relaxed">
+        Technical manuals, CAD files, and schematics are exclusive to active **Paid Members** and **Workstation Members**.
+      </p>
+    </div>
+    <div class="flex flex-col sm:flex-row gap-3 pt-2">
+      <button onclick="closePremiumLockModal()" class="w-full py-3 rounded-xl font-bold bg-white/5 border border-white/10 text-xs text-gray-400 hover:text-white transition-all">Close</button>
+      <a href="/membership.php" class="w-full py-3 rounded-xl font-bold bg-[#8DC63F] hover:bg-[#73a11c] text-xs text-black text-center shadow-lg shadow-brandGreen/10 transition-all flex items-center justify-center gap-1.5">
+        Upgrade Now <i class="fa-solid fa-arrow-right text-xs"></i>
+      </a>
+    </div>
+  </div>
+</div>
+
+<script>
+function showPremiumLockModal() {
+    document.getElementById("premiumLockModal").classList.remove("hidden");
+}
+function closePremiumLockModal() {
+    document.getElementById("premiumLockModal").classList.add("hidden");
+}
 </script>
 
 <?php

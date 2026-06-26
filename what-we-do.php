@@ -58,7 +58,7 @@ try {
       </div>
       <div class="lg:col-span-6 <?php echo $is_even ? 'lg:order-1' : ''; ?>">
         <div class="rounded-3xl overflow-hidden shadow-2xl border border-white/5 aspect-video">
-          <img src="<?php echo htmlspecialchars($w['image_url']); ?>" class="w-full h-full object-cover" alt="<?php echo htmlspecialchars($w['title']); ?>">
+          <img src="<?php echo htmlspecialchars(format_url($w['image_url'])); ?>" class="w-full h-full object-cover" alt="<?php echo htmlspecialchars($w['title']); ?>">
         </div>
       </div>
     </div>

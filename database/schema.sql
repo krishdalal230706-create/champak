@@ -8,10 +8,11 @@ USE `yuvalay_db`;
 -- -----------------------------------------------------
 CREATE TABLE IF NOT EXISTS `users` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `google_id` VARCHAR(255) NULL UNIQUE,
   `name` VARCHAR(100) NOT NULL,
   `email` VARCHAR(150) NOT NULL UNIQUE,
-  `mobile` VARCHAR(20) NOT NULL,
-  `password_hash` VARCHAR(255) NOT NULL,
+  `mobile` VARCHAR(20) NULL,
+  `password_hash` VARCHAR(255) NULL,
   `role` ENUM('admin', 'member', 'volunteer', 'mentor') DEFAULT 'member',
   
   -- Profile / Academic Information
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   -- Status (Approved/Suspended/Pending)
   `status` ENUM('pending', 'approved', 'suspended') DEFAULT 'approved',
   `email_verified` TINYINT(1) DEFAULT 0,
+  `is_verified` TINYINT(1) DEFAULT 0,
   
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -71,7 +73,7 @@ CREATE TABLE IF NOT EXISTS `event_registrations` (
   `event_id` INT NOT NULL,
   `user_id` INT NOT NULL,
   `registration_id` VARCHAR(50) NOT NULL UNIQUE, -- e.g. YMS-EVT-XXXXX
-  `status` ENUM('Registered', 'Attended', 'Cancelled') DEFAULT 'Registered',
+  `status` VARCHAR(50) DEFAULT 'Pending',
   `attendance_status` ENUM('absent', 'present') DEFAULT 'absent',
   `answers` TEXT NULL, -- JSON formatted responses to Event questions
   `registered_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -193,3 +195,10 @@ CREATE TABLE IF NOT EXISTS `custom_pages` (
   `status` ENUM('draft', 'published') DEFAULT 'published',
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- -----------------------------------------------------
+-- Updates & Alterations
+-- -----------------------------------------------------
+ALTER TABLE users ADD COLUMN reset_otp VARCHAR(6) DEFAULT NULL;
+ALTER TABLE users ADD COLUMN otp_expiry DATETIME DEFAULT NULL;
+

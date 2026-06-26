@@ -15,7 +15,7 @@ function initInlineCms() {
     const editables = document.querySelectorAll("[data-cms-key]");
     editables.forEach(elem => {
         elem.classList.add("cms-editable");
-        
+
         const indicator = document.createElement("span");
         indicator.className = "cms-edit-btn";
         indicator.innerHTML = '<i class="fa-solid fa-pen-to-square"></i>';
@@ -24,65 +24,159 @@ function initInlineCms() {
         elem.addEventListener("dblclick", (e) => {
             e.stopPropagation();
             e.preventDefault();
-            
-            if (elem.querySelector(".cms-inline-editor")) return;
+
+            // Remove any existing open editor
+            const existing = document.getElementById("cms-floating-editor");
+            if (existing) existing.remove();
 
             const key = elem.getAttribute("data-cms-key");
-            indicator.style.display = "none";
-            const originalText = elem.innerText.trim();
-            indicator.style.display = "";
 
-            const isMultiline = originalText.length > 60 || elem.tagName === 'P';
+            // Get clean text — prefer data-cms-value, then fall back to
+            // textContent (not innerText, to avoid visual-wrap \n artifacts)
+            let originalText;
+            if (elem.hasAttribute("data-cms-value")) {
+                originalText = elem.getAttribute("data-cms-value").trim();
+            } else {
+                elem.removeChild(indicator);
+                originalText = elem.textContent.replace(/\s+/g, " ").trim();
+                elem.appendChild(indicator);
+            }
 
+            const isMultiline = originalText.length > 60 || elem.tagName === "P";
+
+            // Position editor just below the clicked element
+            const rect = elem.getBoundingClientRect();
+            const scrollY = window.scrollY || document.documentElement.scrollTop;
+
+            // Build the floating editor — appended to body so it NEVER
+            // inherits the parent element's font-size, font-weight, etc.
             const editorDiv = document.createElement("div");
-            editorDiv.className = "cms-inline-editor absolute z-[9999] bg-[#FFFFFF] border border-[#8DC63F] p-3 rounded-xl shadow-2xl flex flex-col gap-2 min-w-[280px]";
-            editorDiv.style.top = "0px";
-            editorDiv.style.left = "0px";
+            editorDiv.id = "cms-floating-editor";
+            editorDiv.style.cssText = `
+                position: absolute;
+                top: ${rect.bottom + scrollY + 8}px;
+                left: ${Math.max(8, rect.left)}px;
+                z-index: 999999;
+                background: #ffffff;
+                border: 2px solid #8DC63F;
+                border-radius: 14px;
+                padding: 12px;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                min-width: 320px;
+                max-width: min(520px, calc(100vw - 24px));
+                box-shadow: 0 8px 32px rgba(0,0,0,0.18);
+                font-family: 'Outfit', Inter, sans-serif;
+                font-size: 14px;
+                font-weight: 400;
+                line-height: 1.5;
+            `;
 
             let inputField;
             if (isMultiline) {
                 inputField = document.createElement("textarea");
                 inputField.rows = 4;
+                inputField.style.resize = "vertical";
             } else {
                 inputField = document.createElement("input");
                 inputField.type = "text";
             }
-            
+
+            // Explicitly reset all font/text styles so nothing bleeds from parent
             inputField.value = originalText;
-            inputField.className = "bg-[#F3F4F6] border border-gray-300 text-black rounded-lg p-2 text-sm focus:outline-none focus:border-[#8DC63F] w-full";
+            inputField.style.cssText = `
+                width: 100%;
+                background: #F3F4F6;
+                border: 1px solid #d1d5db;
+                border-radius: 8px;
+                padding: 8px 10px;
+                font-family: 'Outfit', Inter, sans-serif;
+                font-size: 14px;
+                font-weight: 400;
+                color: #111827;
+                line-height: 1.5;
+                text-transform: none;
+                letter-spacing: normal;
+                outline: none;
+                box-sizing: border-box;
+            `;
+            inputField.addEventListener("focus", () => {
+                inputField.style.borderColor = "#8DC63F";
+            });
+            inputField.addEventListener("blur", () => {
+                inputField.style.borderColor = "#d1d5db";
+            });
             editorDiv.appendChild(inputField);
 
+            // Label showing the CMS key being edited
+            const keyLabel = document.createElement("div");
+            keyLabel.style.cssText = "font-size:11px;color:#9ca3af;font-family:monospace;";
+            keyLabel.textContent = "Editing: " + key;
+            editorDiv.appendChild(keyLabel);
+
             const actionsDiv = document.createElement("div");
-            actionsDiv.className = "flex justify-end gap-2 text-xs font-semibold";
-            
+            actionsDiv.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+
             const cancelBtn = document.createElement("button");
-            cancelBtn.innerText = "Cancel";
-            cancelBtn.className = "px-2.5 py-1 rounded bg-gray-200 hover:bg-gray-300 text-black";
-            cancelBtn.onclick = (event) => {
-                event.stopPropagation();
+            cancelBtn.textContent = "Cancel";
+            cancelBtn.style.cssText = `
+                padding: 6px 14px;
+                border-radius: 8px;
+                background: #e5e7eb;
+                color: #111827;
+                font-family: 'Outfit', Inter, sans-serif;
+                font-size: 12px;
+                font-weight: 600;
+                border: none;
+                cursor: pointer;
+            `;
+            cancelBtn.onmouseenter = () => cancelBtn.style.background = "#d1d5db";
+            cancelBtn.onmouseleave = () => cancelBtn.style.background = "#e5e7eb";
+            cancelBtn.onclick = (ev) => {
+                ev.stopPropagation();
                 editorDiv.remove();
             };
 
             const saveBtn = document.createElement("button");
-            saveBtn.innerText = "Save";
-            saveBtn.className = "px-2.5 py-1 rounded bg-[#8DC63F] text-white hover:bg-[#6DA52A]";
-            saveBtn.onclick = (event) => {
-                event.stopPropagation();
+            saveBtn.textContent = "Save";
+            saveBtn.style.cssText = `
+                padding: 6px 14px;
+                border-radius: 8px;
+                background: #8DC63F;
+                color: #ffffff;
+                font-family: 'Outfit', Inter, sans-serif;
+                font-size: 12px;
+                font-weight: 700;
+                border: none;
+                cursor: pointer;
+            `;
+            saveBtn.onmouseenter = () => saveBtn.style.background = "#6DA52A";
+            saveBtn.onmouseleave = () => saveBtn.style.background = "#8DC63F";
+            saveBtn.onclick = (ev) => {
+                ev.stopPropagation();
                 saveCmsText(key, inputField.value.trim(), elem, editorDiv);
             };
 
             actionsDiv.appendChild(cancelBtn);
             actionsDiv.appendChild(saveBtn);
             editorDiv.appendChild(actionsDiv);
-            
-            if (window.getComputedStyle(elem).position === 'static') {
-                elem.style.position = 'relative';
-            }
-            elem.appendChild(editorDiv);
+
+            // Close on outside click
+            const closeOnOutside = (ev) => {
+                if (!editorDiv.contains(ev.target) && ev.target !== elem) {
+                    editorDiv.remove();
+                    document.removeEventListener("mousedown", closeOnOutside);
+                }
+            };
+            setTimeout(() => document.addEventListener("mousedown", closeOnOutside), 100);
+
+            document.body.appendChild(editorDiv);
             inputField.focus();
         });
     });
 }
+
 
 function saveCmsText(key, value, element, editorDiv) {
     const formData = new FormData();
@@ -93,27 +187,29 @@ function saveCmsText(key, value, element, editorDiv) {
         method: "POST",
         body: formData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            element.innerHTML = "";
-            element.innerText = value;
-            
-            const indicator = document.createElement("span");
-            indicator.className = "cms-edit-btn";
-            indicator.innerHTML = '<i class="fa-solid fa-pen-to-square"></i>';
-            element.appendChild(indicator);
-            
-            editorDiv.remove();
-            showFloatingToast("Changes saved instantly!");
-        } else {
-            alert("Error: " + data.message);
-        }
-    })
-    .catch(err => {
-        console.error(err);
-        alert("Failed to save changes.");
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                element.innerHTML = "";
+                element.innerText = value;
+                // Keep data-cms-value in sync with the newly saved text
+                element.setAttribute("data-cms-value", value);
+
+                const indicator = document.createElement("span");
+                indicator.className = "cms-edit-btn";
+                indicator.innerHTML = '<i class="fa-solid fa-pen-to-square"></i>';
+                element.appendChild(indicator);
+
+                editorDiv.remove();
+                showFloatingToast("Changes saved instantly!");
+            } else {
+                alert("Error: " + data.message);
+            }
+        })
+        .catch(err => {
+            console.error(err);
+            alert("Failed to save changes.");
+        });
 }
 
 /**
@@ -121,10 +217,10 @@ function saveCmsText(key, value, element, editorDiv) {
  */
 function initVisualListCms() {
     const lists = document.querySelectorAll("[data-cms-list]");
-    
+
     lists.forEach(listContainer => {
         const tableName = listContainer.getAttribute("data-cms-list");
-        
+
         // Add "Add Item" button at the bottom of each list container
         const addBtn = document.createElement("button");
         addBtn.className = "w-full border-2 border-dashed border-[#8DC63F] text-[#8DC63F] hover:bg-[#8DC63F]/5 font-bold py-3 rounded-2xl text-xs mt-6 flex items-center justify-center gap-1.5";
@@ -144,7 +240,7 @@ function initVisualListCms() {
             // Create controls overlay toolbar
             const toolbar = document.createElement("div");
             toolbar.className = "absolute top-2 right-2 z-40 bg-white/95 border border-gray-200 shadow-xl rounded-xl p-1 flex gap-1 items-center opacity-0 group-hover/cms-item:opacity-100 transition-opacity duration-300";
-            
+
             const id = item.getAttribute("data-cms-item-id");
 
             toolbar.innerHTML = `
@@ -223,7 +319,7 @@ function openCmsListModal(table, id, listContainer = null) {
     const modalDiv = document.createElement("div");
     modalDiv.id = "cms_card_editor_modal";
     modalDiv.className = "fixed inset-0 bg-black/80 backdrop-blur-sm z-[99999] flex items-center justify-center p-4";
-    
+
     let fieldsHtml = "";
     schema.forEach(field => {
         let inputHtml = "";
@@ -307,7 +403,7 @@ function openCmsListModal(table, id, listContainer = null) {
         e.preventDefault();
         const form = document.getElementById("cms_card_form");
         const formData = new FormData(form);
-        
+
         const outputFields = {};
         schema.forEach(field => {
             outputFields[field.name] = document.getElementById(`modal_field_${field.name}`).value.trim();
@@ -324,26 +420,26 @@ function openCmsListModal(table, id, listContainer = null) {
             method: "POST",
             body: postData
         })
-        .then(res => res.json())
-        .then(data => {
-            if (data.status === "success") {
-                showFloatingToast("Card saved successfully!");
-                document.getElementById('cms_card_editor_modal').remove();
-                setTimeout(() => window.location.reload(), 1000);
-            } else {
-                alert("Error: " + data.message);
-            }
-        });
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === "success") {
+                    showFloatingToast("Card saved successfully!");
+                    document.getElementById('cms_card_editor_modal').remove();
+                    setTimeout(() => window.location.reload(), 1000);
+                } else {
+                    alert("Error: " + data.message);
+                }
+            });
     };
 }
 
 /**
  * 4. REORDERING ITEMS VIA AJAX
  */
-window.moveCmsListItem = function(table, id, direction, btn) {
+window.moveCmsListItem = function (table, id, direction, btn) {
     const item = btn.closest("[data-cms-item-id]");
     const sibling = direction === 'up' ? item.previousElementSibling : item.nextElementSibling;
-    
+
     if (!sibling || !sibling.hasAttribute("data-cms-item-id")) {
         showFloatingToast("No item in that direction to swap with!");
         return;
@@ -360,7 +456,7 @@ window.moveCmsListItem = function(table, id, direction, btn) {
     const parent = item.parentNode;
     const allItems = parent.querySelectorAll("[data-cms-item-id]");
     const promises = [];
-    
+
     allItems.forEach((itm, index) => {
         const itmId = itm.getAttribute("data-cms-item-id");
         const postData = new FormData();
@@ -384,7 +480,7 @@ window.moveCmsListItem = function(table, id, direction, btn) {
 /**
  * 5. DUPLICATE LIST ITEM
  */
-window.duplicateCmsListItem = function(table, id) {
+window.duplicateCmsListItem = function (table, id) {
     if (!confirm("Are you sure you want to duplicate this item?")) return;
 
     // Fetch values from DOM element
@@ -417,21 +513,21 @@ window.duplicateCmsListItem = function(table, id) {
         method: "POST",
         body: postData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            showFloatingToast("Duplicated successfully!");
-            setTimeout(() => window.location.reload(), 800);
-        } else {
-            alert(data.message);
-        }
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showFloatingToast("Duplicated successfully!");
+                setTimeout(() => window.location.reload(), 800);
+            } else {
+                alert(data.message);
+            }
+        });
 };
 
 /**
  * 6. DELETE LIST ITEM
  */
-window.deleteCmsListItem = function(table, id, btn) {
+window.deleteCmsListItem = function (table, id, btn) {
     if (!confirm("Are you sure you want to delete this content item? This action is permanent.")) return;
 
     const postData = new FormData();
@@ -442,21 +538,21 @@ window.deleteCmsListItem = function(table, id, btn) {
         method: "POST",
         body: postData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            showFloatingToast("Item deleted successfully!");
-            btn.closest("[data-cms-item-id]").remove();
-        } else {
-            alert(data.message);
-        }
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showFloatingToast("Item deleted successfully!");
+                btn.closest("[data-cms-item-id]").remove();
+            } else {
+                alert(data.message);
+            }
+        });
 };
 
 /**
  * 7. GLOBAL EDIT PANEL MODALS (PRE-EXISTING OVERRIDES INTEGRATION)
  */
-window.openGlobalCmsModal = function() {
+window.openGlobalCmsModal = function () {
     const modal = document.getElementById("cmsGlobalModal");
     const content = document.getElementById("cmsModalContent");
     content.innerHTML = '<div class="text-center py-6 text-gray-400"><i class="fa-solid fa-spinner animate-spin text-xl mr-2"></i> Loading settings...</div>';
@@ -486,21 +582,21 @@ window.openGlobalCmsModal = function() {
             </div>
         </div>
     `;
-    
+
     // Fetch values from DOM elements
     const phoneEl = document.querySelector("[data-cms-key='contact_phone']");
     const emailEl = document.querySelector("[data-cms-key='contact_email']");
     const addrEl = document.querySelector("[data-cms-key='contact_address']");
-    
+
     if (phoneEl) document.getElementById("cfg_phone").value = phoneEl.innerText.trim();
     if (emailEl) document.getElementById("cfg_email").value = emailEl.innerText.trim();
     if (addrEl) document.getElementById("cfg_address").value = addrEl.innerText.trim();
-    
+
     document.getElementById("cfg_site_name").value = "Yuvalay MakerSpace";
     document.getElementById("cfg_hours").value = "Tuesday - Sunday: 10:00 AM - 08:00 PM (Monday Closed)";
 };
 
-window.saveGlobalCmsSettings = function() {
+window.saveGlobalCmsSettings = function () {
     const site = document.getElementById("cfg_site_name").value;
     const phone = document.getElementById("cfg_phone").value;
     const email = document.getElementById("cfg_email").value;
@@ -508,7 +604,7 @@ window.saveGlobalCmsSettings = function() {
     const hours = document.getElementById("cfg_hours").value;
 
     const promises = [];
-    
+
     const settings = {
         'design_site_name': site,
         'contact_phone': phone,
@@ -521,7 +617,7 @@ window.saveGlobalCmsSettings = function() {
         const formData = new FormData();
         formData.append("key", key);
         formData.append("value", val);
-        
+
         promises.push(
             fetch("/api.php?action=update-cms-text", {
                 method: "POST",
@@ -539,7 +635,7 @@ window.saveGlobalCmsSettings = function() {
         .catch(err => alert("Error updating settings: " + err));
 };
 
-window.openSlideshowCmsModal = function() {
+window.openSlideshowCmsModal = function () {
     const modal = document.getElementById("cmsSlidesModal");
     const container = document.getElementById("cmsSlidesContent");
     container.innerHTML = '<div class="text-center py-6 text-gray-400"><i class="fa-solid fa-spinner animate-spin text-xl mr-2"></i> Loading slides...</div>';
@@ -612,12 +708,12 @@ function renderSlidesList(slides) {
  * Upload a local image file for a specific slide card.
  * Updates the Image URL input and the thumbnail preview on success.
  */
-window.uploadSlideImage = function(slideId, inputEl) {
+window.uploadSlideImage = function (slideId, inputEl) {
     if (!inputEl.files || !inputEl.files[0]) return;
 
     const statusEl = document.getElementById(`slide_upload_status_${slideId}`);
     const imgUrlEl = document.getElementById(`slide_img_${slideId}`);
-    const thumbEl  = document.getElementById(`slide_thumb_${slideId}`);
+    const thumbEl = document.getElementById(`slide_thumb_${slideId}`);
 
     statusEl.textContent = 'Uploading…';
     statusEl.classList.remove('text-red-500', 'text-green-600');
@@ -631,33 +727,33 @@ window.uploadSlideImage = function(slideId, inputEl) {
         method: 'POST',
         body: formData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === 'success') {
-            const url = data.data && data.data.file_url ? data.data.file_url : (data.file_url || '');
-            imgUrlEl.value = url;
-            if (thumbEl) thumbEl.src = url;
-            statusEl.textContent = '✓ Uploaded!';
-            statusEl.classList.remove('text-gray-400', 'text-red-500');
-            statusEl.classList.add('text-green-600');
-            showFloatingToast('Image uploaded! Click Save Slide to apply.');
-        } else {
-            statusEl.textContent = 'Upload failed: ' + (data.message || 'Unknown error');
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === 'success') {
+                const url = data.data && data.data.file_url ? data.data.file_url : (data.file_url || '');
+                imgUrlEl.value = url;
+                if (thumbEl) thumbEl.src = url;
+                statusEl.textContent = '✓ Uploaded!';
+                statusEl.classList.remove('text-gray-400', 'text-red-500');
+                statusEl.classList.add('text-green-600');
+                showFloatingToast('Image uploaded! Click Save Slide to apply.');
+            } else {
+                statusEl.textContent = 'Upload failed: ' + (data.message || 'Unknown error');
+                statusEl.classList.remove('text-gray-400', 'text-green-600');
+                statusEl.classList.add('text-red-500');
+            }
+            // Reset the file input so the same file can be re-selected
+            inputEl.value = '';
+        })
+        .catch(err => {
+            statusEl.textContent = 'Error: ' + err.message;
             statusEl.classList.remove('text-gray-400', 'text-green-600');
             statusEl.classList.add('text-red-500');
-        }
-        // Reset the file input so the same file can be re-selected
-        inputEl.value = '';
-    })
-    .catch(err => {
-        statusEl.textContent = 'Error: ' + err.message;
-        statusEl.classList.remove('text-gray-400', 'text-green-600');
-        statusEl.classList.add('text-red-500');
-        inputEl.value = '';
-    });
+            inputEl.value = '';
+        });
 };
 
-window.saveCmsSlide = function(id) {
+window.saveCmsSlide = function (id) {
     const title = document.getElementById(`slide_title_${id}`).value;
     const subtitle = document.getElementById(`slide_sub_${id}`).value;
     const img = document.getElementById(`slide_img_${id}`).value;
@@ -674,18 +770,18 @@ window.saveCmsSlide = function(id) {
         method: "POST",
         body: formData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            showFloatingToast("Slide details saved!");
-            openSlideshowCmsModal();
-        } else {
-            alert(data.message);
-        }
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showFloatingToast("Slide details saved!");
+                openSlideshowCmsModal();
+            } else {
+                alert(data.message);
+            }
+        });
 };
 
-window.addNewCmsSlide = function() {
+window.addNewCmsSlide = function () {
     const formData = new FormData();
     formData.append("id", 0);
     formData.append("title", "New Slideshow Slide Title");
@@ -697,18 +793,18 @@ window.addNewCmsSlide = function() {
         method: "POST",
         body: formData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            showFloatingToast("Added new slide!");
-            openSlideshowCmsModal();
-        } else {
-            alert(data.message);
-        }
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showFloatingToast("Added new slide!");
+                openSlideshowCmsModal();
+            } else {
+                alert(data.message);
+            }
+        });
 };
 
-window.deleteCmsSlide = function(id) {
+window.deleteCmsSlide = function (id) {
     if (!confirm("Are you sure you want to delete this slide?")) return;
 
     const formData = new FormData();
@@ -718,18 +814,18 @@ window.deleteCmsSlide = function(id) {
         method: "POST",
         body: formData
     })
-    .then(res => res.json())
-    .then(data => {
-        if (data.status === "success") {
-            showFloatingToast("Slide deleted!");
-            openSlideshowCmsModal();
-        } else {
-            alert(data.message);
-        }
-    });
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showFloatingToast("Slide deleted!");
+                openSlideshowCmsModal();
+            } else {
+                alert(data.message);
+            }
+        });
 };
 
-window.closeCmsModal = function(modalId) {
+window.closeCmsModal = function (modalId) {
     document.getElementById(modalId).classList.add("hidden");
 };
 
@@ -740,9 +836,9 @@ function showFloatingToast(msg) {
     const toast = document.createElement("div");
     toast.className = "fixed top-6 right-6 z-[999999] bg-[#FFFFFF] border border-[#8DC63F] text-black px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-2 transform translate-y-2 opacity-0 transition-all duration-300 font-semibold text-xs";
     toast.innerHTML = `<i class="fa-solid fa-circle-check text-[#8DC63F] text-sm"></i> ${msg}`;
-    
+
     document.body.appendChild(toast);
-    
+
     setTimeout(() => {
         toast.style.opacity = "1";
         toast.style.transform = "translateY(0px)";

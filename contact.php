@@ -5,7 +5,7 @@
 require_once __DIR__ . '/includes/header.php';
 
 // Retrieve values from DB if available
-$map_url = "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.012351280385!2d73.1895781!3d22.3153664!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc88dfc5c7865%3A0xa6ebbb363a0d5b!2sVadodara%2C%20Gujarat!5e0!3m2!1sen!2sin!4v1700000000000!5m2!1sen!2sin";
+$map_url = "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.673849509618!2d73.15170067520448!3d22.290656679704256!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc8847871b69d%3A0x608e6f1f58999818!2sYuvalay!5e0!3m2!1sen!2sin!4v1719345000000!5m2!1sen!2sin";
 $working_hours = "Tuesday - Sunday: 10:00 AM - 08:00 PM (Monday Closed)";
 
 if ($conn) {
@@ -99,8 +99,11 @@ if ($conn) {
           </div>
         </div>
 
-        <div class="aspect-video w-full rounded-[28px] overflow-hidden bg-gray-900 border border-white/5 shadow-lg relative">
+        <div class="aspect-video w-full rounded-[28px] overflow-hidden bg-gray-900 border border-white/5 shadow-lg relative group">
           <iframe src="<?php echo htmlspecialchars($map_url); ?>" class="w-full h-full border-0 grayscale invert opacity-70" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <a href="https://www.google.com/maps/place/Yuvalay+MakerSpace/data=!4m2!3m1!1s0x0:0x31e14d6e644c46f9?sa=X&ved=1t:2428&ictx=111" target="_blank" class="absolute top-4 left-4 z-10 px-4 py-2 bg-black/75 hover:bg-[#8DC63F] hover:text-black text-white rounded-xl border border-white/10 hover:border-[#8DC63F] font-bold text-xs transition-all flex items-center gap-1.5 shadow-lg">
+            Open in Maps <i class="fa-solid fa-up-right-from-square text-[10px]"></i>
+          </a>
         </div>
       </div>
 
@@ -130,7 +133,11 @@ if ($conn) {
               </div>
               <div>
                 <label class="block text-gray-400 font-semibold mb-1">Subject</label>
-                <input type="text" name="subject" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen">
+                <select name="subject" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen appearance-none cursor-pointer">
+                  <option value="" disabled selected>Select a subject...</option>
+                  <option value="General Question">General Question</option>
+                  <option value="Donation Purpose">Donation Purpose</option>
+                </select>
               </div>
             </div>
             <div>

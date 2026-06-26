@@ -6,7 +6,7 @@ require_once __DIR__ . '/includes/header.php';
 
 // Redirect if already logged in or if verification session is missing
 if ($is_logged_in) {
-    header("Location: /my-registrations.php");
+    header("Location: /index.php");
     exit;
 }
 $email = $_SESSION['verification_email'] ?? '';
@@ -16,16 +16,15 @@ if (empty($email)) {
 }
 
 // Calculate remaining seconds left on the current OTP
-$seconds_left = 600;
+$seconds_left = 120;
 if ($conn) {
     try {
-        $stmt = $conn->prepare("SELECT created_at FROM email_verification WHERE email = :email");
+        $stmt = $conn->prepare("SELECT otp_expiry FROM users WHERE email = :email");
         $stmt->execute(['email' => $email]);
         $record = $stmt->fetch();
-        if ($record) {
-            $created = strtotime($record['created_at']);
-            $elapsed = time() - $created;
-            $seconds_left = max(0, 600 - $elapsed);
+        if ($record && $record['otp_expiry']) {
+            $expiry = strtotime($record['otp_expiry']);
+            $seconds_left = max(0, $expiry - time());
         }
     } catch (Exception $e) {}
 }
@@ -73,7 +72,7 @@ if ($conn) {
       <div class="flex flex-col items-center justify-center gap-3 pt-2 text-xs border-t border-white/5">
         <!-- Countdown timer -->
         <div id="timerContainer" class="text-gray-400 font-semibold flex items-center gap-1.5">
-          <i class="fa-regular fa-clock text-brandGreen"></i> Code expires in <span id="countdownText" class="font-bold text-white">10:00</span>
+          <i class="fa-regular fa-clock text-brandGreen"></i> Code expires in <span id="countdownText" class="font-bold text-white">02:00</span>
         </div>
 
         <div class="flex items-center gap-2">
@@ -109,7 +108,7 @@ if ($conn) {
             return;
         }
 
-        resendBtn.disabled = true;
+        resendBtn.disabled = (timeLeft > 105);
         countdownText.innerText = formatTime(timeLeft);
 
         timerInterval = setInterval(() => {
@@ -119,9 +118,8 @@ if ($conn) {
                 handleTimerExpiry();
             } else {
                 countdownText.innerText = formatTime(timeLeft);
-                // Enable resend button after 1 minute has elapsed (meaning 540 seconds or less left)
-                // to allow resending before the full 10-minute expiry
-                if (timeLeft <= 540) {
+                // Enable resend button after 15 seconds have elapsed (meaning 105 seconds or less left out of 120)
+                if (timeLeft <= 105) {
                     resendBtn.disabled = false;
                 }
             }
@@ -147,7 +145,7 @@ if ($conn) {
 
             const formData = new FormData(verifyForm);
 
-            fetch("/api.php?action=verify-otp", {
+            fetch("/api.php?action=verify-account", {
                 method: "POST",
                 body: formData
             })
@@ -160,7 +158,7 @@ if ($conn) {
                     clearInterval(timerInterval);
 
                     setTimeout(() => {
-                        window.location.href = "/login.php?verified=1";
+                        window.location.href = data.redirect || "/events.php";
                     }, 2000);
                 } else {
                     errDiv.innerText = data.message;
@@ -197,8 +195,8 @@ if ($conn) {
                 succDiv.innerText = msg;
                 succDiv.classList.remove("hidden");
                 
-                // Reset timer back to 10 minutes
-                timeLeft = 600;
+                // Reset timer back to 2 minutes
+                timeLeft = 120;
                 timerContainer.className = "text-gray-400 font-semibold flex items-center gap-1.5";
                 startTimer();
             } else {

@@ -172,7 +172,7 @@ if (empty($gallery)) {
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6" data-cms-list="team_members">
         <?php foreach ($core_team as $m): ?>
           <div class="glass p-6 rounded-2xl border border-white/5 hover:border-brandGreen/25 transition-all text-center relative" data-cms-item-id="<?php echo $m['id']; ?>">
-            <img src="<?php echo htmlspecialchars($m['image_url'] ?: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=150&q=80'); ?>" class="w-20 h-20 rounded-full object-cover mx-auto mb-4 border-2 border-white/10" alt="<?php echo htmlspecialchars($m['name']); ?>">
+            <img src="<?php echo htmlspecialchars(format_url($m['image_url'] ?: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=150&q=80')); ?>" class="w-20 h-20 rounded-full object-cover mx-auto mb-4 border-2 border-white/10" alt="<?php echo htmlspecialchars($m['name']); ?>">
             <h3 class="font-bold text-white text-base cms-field-name"><?php echo htmlspecialchars($m['name']); ?></h3>
             <span class="text-xs text-brandGreen font-semibold block mb-2 cms-field-role"><?php echo htmlspecialchars($m['role']); ?></span>
             <p class="text-xs text-gray-500 leading-normal cms-field-description"><?php echo htmlspecialchars($m['description']); ?></p>
@@ -266,36 +266,7 @@ if (empty($gallery)) {
   </div>
 </section>
 
-<!-- Testimonials Carousel Section -->
-<section class="py-24 bg-brandBlack">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-    <div class="text-center max-w-xl mx-auto mb-16 space-y-4">
-      <span class="text-xs font-bold tracking-widest text-[#8DC63F] uppercase" data-cms-key="testimonials_subtitle"><?php echo htmlspecialchars(getSetting('testimonials_subtitle', 'TESTIMONIALS')); ?></span>
-      <h2 class="text-3xl font-extrabold font-['Outfit']" data-cms-key="testimonials_title"><?php echo htmlspecialchars(getSetting('testimonials_title', 'Words from our Builders')); ?></h2>
-    </div>
 
-    <!-- Testimonials grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-4xl mx-auto" data-cms-list="testimonials">
-      <?php foreach ($testimonials as $t): ?>
-        <div class="glass p-8 rounded-3xl border border-white/5 relative flex flex-col justify-between" data-cms-item-id="<?php echo $t['id']; ?>">
-          <p class="text-gray-400 text-sm italic leading-relaxed mb-6 cms-field-text">
-            "<?php echo htmlspecialchars($t['text']); ?>"
-          </p>
-          <div class="flex items-center gap-4">
-            <img src="<?php echo htmlspecialchars($t['image_url'] ?? 'https://placehold.co/120'); ?>" class="w-12 h-12 rounded-full object-cover border border-white/10" alt="Avatar">
-            <div>
-              <h4 class="text-sm font-bold text-white cms-field-name"><?php echo htmlspecialchars($t['name']); ?></h4>
-              <span class="text-xs text-brandGreen font-medium cms-field-role"><?php echo htmlspecialchars($t['role']); ?></span>
-            </div>
-          </div>
-          <span class="hidden cms-field-image_url"><?php echo htmlspecialchars($t['image_url'] ?? ''); ?></span>
-          <span class="hidden cms-field-rating"><?php echo htmlspecialchars($t['rating'] ?? '5'); ?></span>
-        </div>
-      <?php endforeach; ?>
-    </div>
-
-  </div>
-</section>
 
 <?php
 require_once __DIR__ . '/includes/footer.php';

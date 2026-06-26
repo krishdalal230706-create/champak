@@ -3,11 +3,28 @@
  * Admin Dashboard Page Template
  */
 if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(0);
     session_start();
 }
 $is_logged_in = isset($_SESSION['user_id']);
 $user_role = $is_logged_in ? $_SESSION['user_role'] : '';
 $is_admin = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'event_manager', 'resource_manager']);
+
+if ($is_admin) {
+    require_once __DIR__ . '/config/db.php';
+    $dbObj = new Database();
+    $conn = $dbObj->getConnection();
+    if ($conn) {
+        try {
+            $stmt = $conn->prepare("SELECT id FROM users WHERE id = :id");
+            $stmt->execute(['id' => $_SESSION['user_id']]);
+            $user_verify = $stmt->fetch();
+            if (!$user_verify) {
+                $is_admin = false;
+            }
+        } catch (Exception $e) {}
+    }
+}
 
 if (!$is_admin) {
     header("Location: /login.php");
@@ -24,6 +41,11 @@ $resources = [];
 $contact_messages = [];
 $testimonials = [];
 $seo_records = [];
+$blogs = [];
+$forum_topics = [];
+$user_badges = [];
+$workspace_bookings = [];
+$upgrade_requests = [];
 
 if ($conn) {
     try {
@@ -32,13 +54,22 @@ if ($conn) {
         $stmt->execute();
         $users = $stmt->fetchAll();
 
+        // Upgrade Requests
+        $stmt = $conn->prepare("SELECT ur.*, u.name as user_name, u.email as user_email 
+                                FROM upgrade_requests ur 
+                                JOIN users u ON ur.user_id = u.id 
+                                ORDER BY ur.created_at DESC");
+        $stmt->execute();
+        $upgrade_requests = $stmt->fetchAll();
+
         // Events
         $stmt = $conn->prepare("SELECT * FROM events ORDER BY event_date DESC");
         $stmt->execute();
         $events = $stmt->fetchAll();
 
         // Registrations
-        $stmt = $conn->prepare("SELECT r.*, e.title as event_title, u.name as user_name, u.email as user_email, u.mobile as user_mobile 
+        $stmt = $conn->prepare("SELECT r.*, e.title as event_title, u.name as user_name, u.email as user_email, u.mobile as user_mobile,
+                                       u.dob, u.gender, u.college, u.branch, u.semester, u.student_id, u.occupation, u.skills, u.experience_level
                                 FROM event_registrations r 
                                 JOIN events e ON r.event_id = e.id 
                                 JOIN users u ON r.user_id = u.id 
@@ -66,6 +97,26 @@ if ($conn) {
         $stmt->execute();
         $seo_records = $stmt->fetchAll();
 
+        // Blogs
+        $stmt = $conn->prepare("SELECT * FROM blogs ORDER BY created_at DESC");
+        $stmt->execute();
+        $blogs = $stmt->fetchAll();
+
+        // Forum Topics
+        $stmt = $conn->prepare("SELECT t.*, u.name as user_name FROM forum_topics t JOIN users u ON t.user_id = u.id ORDER BY t.created_at DESC");
+        $stmt->execute();
+        $forum_topics = $stmt->fetchAll();
+
+        // User Badges
+        $stmt = $conn->prepare("SELECT b.*, u.name as user_name, u.email as user_email FROM user_badges b JOIN users u ON b.user_id = u.id ORDER BY b.awarded_at DESC");
+        $stmt->execute();
+        $user_badges = $stmt->fetchAll();
+
+        // Workspace bookings
+        $stmt = $conn->prepare("SELECT wb.*, u.name as user_name FROM workspace_bookings wb JOIN users u ON wb.user_id = u.id ORDER BY wb.created_at DESC");
+        $stmt->execute();
+        $workspace_bookings = $stmt->fetchAll();
+
     } catch (PDOException $e) {
         // Handle silently
     }
@@ -84,7 +135,7 @@ foreach ($resources as $res) {
 $verified_count = 0;
 $unverified_count = 0;
 foreach ($users as $u) {
-    if (isset($u['email_verified']) && intval($u['email_verified']) === 1) {
+    if (isset($u['is_verified']) && intval($u['is_verified']) === 1) {
         $verified_count++;
     } else {
         $unverified_count++;
@@ -108,23 +159,32 @@ foreach ($users as $u) {
 
       <!-- Menu Items -->
       <nav class="flex flex-col gap-1 text-sm font-semibold text-left" id="adminSidebar">
-        <button onclick="switchTab('dashboard', this)" class="tab-btn px-4 py-3 rounded-xl text-[#8DC63F] bg-[#8DC63F]/10 flex items-center gap-3 transition-all">
-          <i class="fa-solid fa-chart-pie w-5"></i> Analytics Dashboard
+        <button onclick="switchTab('analytics', this)" class="tab-btn px-4 py-3 rounded-xl text-[#8DC63F] bg-[#8DC63F]/10 flex items-center gap-3 transition-all">
+          <i class="fa-solid fa-chart-pie w-5"></i> Control Analytics
         </button>
         <button onclick="switchTab('users', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
           <i class="fa-solid fa-users w-5"></i> User Management
+        </button>
+        <button onclick="switchTab('memberships', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
+          <i class="fa-solid fa-id-card w-5"></i> Memberships Desk
         </button>
         <button onclick="switchTab('events', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
           <i class="fa-solid fa-calendar w-5"></i> Event Manager
         </button>
         <button onclick="switchTab('registrations', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
-          <i class="fa-solid fa-ticket w-5"></i> RSVP Registrations
+          <i class="fa-solid fa-ticket w-5"></i> Registration Management
         </button>
         <button onclick="switchTab('resources', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
           <i class="fa-solid fa-folder w-5"></i> Technical Resources
         </button>
-        <button onclick="switchTab('testimonials', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
-          <i class="fa-solid fa-quote-left w-5"></i> Testimonials
+        <button onclick="switchTab('blogs', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
+          <i class="fa-solid fa-blog w-5"></i> Blog Publisher
+        </button>
+        <button onclick="switchTab('forums', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
+          <i class="fa-solid fa-comments w-5"></i> Forums Moderator
+        </button>
+        <button onclick="switchTab('badges', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all">
+          <i class="fa-solid fa-award w-5"></i> Badges Locker
         </button>
         <button onclick="switchTab('messages', this)" class="tab-btn px-4 py-3 rounded-xl text-gray-600 hover:text-gray-900 hover:bg-gray-100 flex items-center gap-3 transition-all relative">
           <i class="fa-solid fa-envelope w-5"></i> Contact Inbox
@@ -164,50 +224,101 @@ foreach ($users as $u) {
   <!-- Dashboard Panel Body content -->
   <div class="flex-grow p-6 sm:p-10 space-y-8 overflow-x-hidden bg-[#F4F6F9]">
 
-    <!-- TAB 1: ANALYTICS DASHBOARD -->
-    <div id="tab_dashboard" class="admin-tab-pane space-y-8">
-      
-      <!-- Metrics header cards -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-6">
-        <div class="bg-white border border-gray-200 p-6 rounded-2xl text-left shadow-sm">
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Members</span>
-          <h3 class="text-3xl font-extrabold text-gray-800 mt-1"><?php echo $total_users; ?></h3>
+    <!-- TAB 1: CONTROL ANALYTICS -->
+    <div id="tab_analytics" class="admin-tab-pane space-y-6">
+      <?php
+      // Analytics calculations
+      $monthly_regs = [];
+      for ($i = 5; $i >= 0; $i--) {
+          $m = date('Y-m', strtotime("-$i months"));
+          $monthly_regs[$m] = 0;
+      }
+      foreach ($users as $u) {
+          if (isset($u['created_at'])) {
+              $m = substr($u['created_at'], 0, 7);
+              if (isset($monthly_regs[$m])) {
+                  $monthly_regs[$m]++;
+              }
+          }
+      }
+
+      $resource_counts = ['Co-working Desk' => 0, 'Meeting Room' => 0];
+      foreach ($workspace_bookings as $wb) {
+          $rt = $wb['resource_type'] ?? 'Co-working Desk';
+          if (isset($resource_counts[$rt])) {
+              $resource_counts[$rt]++;
+          } else {
+              $resource_counts[$rt] = 1;
+          }
+      }
+
+      $forum_stats = ['Topics' => count($forum_topics), 'Replies' => 0];
+      if ($conn) {
+          try {
+              $stmt = $conn->prepare("SELECT COUNT(*) as count FROM forum_replies");
+              $stmt->execute();
+              $forum_stats['Replies'] = intval($stmt->fetch()['count']);
+          } catch(Exception $e){}
+      }
+      ?>
+
+      <div class="text-left">
+        <h2 class="text-2xl font-extrabold font-['Outfit'] text-gray-800">Control Analytics</h2>
+        <p class="text-xs text-gray-400 mt-1">Real-time metrics tracking registration rates, co-working space bookings, and forum engagement.</p>
+      </div>
+
+      <!-- Quick stats summary -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="bg-white border border-gray-200 p-5 rounded-2xl text-left shadow-sm flex items-center gap-4">
+          <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+            <i class="fa-solid fa-user-plus text-base"></i>
+          </div>
+          <div>
+            <span class="block text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Accounts</span>
+            <h3 class="text-xl font-extrabold text-gray-800"><?php echo count($users); ?></h3>
+          </div>
         </div>
-        <div class="bg-white border border-gray-200 p-6 rounded-2xl text-left shadow-sm">
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Active Events</span>
-          <h3 class="text-3xl font-extrabold text-gray-800 mt-1"><?php echo $total_events; ?></h3>
+        <div class="bg-white border border-gray-200 p-5 rounded-2xl text-left shadow-sm flex items-center gap-4">
+          <div class="w-10 h-10 rounded-xl bg-green-50 text-green-600 flex items-center justify-center font-bold">
+            <i class="fa-solid fa-chair text-base"></i>
+          </div>
+          <div>
+            <span class="block text-[10px] font-bold text-gray-400 uppercase tracking-widest">Workspace Bookings</span>
+            <h3 class="text-xl font-extrabold text-gray-800"><?php echo count($workspace_bookings); ?></h3>
+          </div>
         </div>
-        <div class="bg-white border border-gray-200 p-6 rounded-2xl text-left shadow-sm">
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Total Bookings</span>
-          <h3 class="text-3xl font-extrabold text-gray-800 mt-1"><?php echo $total_registrations; ?></h3>
-        </div>
-        <div class="bg-white border border-gray-200 p-6 rounded-2xl text-left shadow-sm">
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Downloads Logger</span>
-          <h3 class="text-3xl font-extrabold text-gray-800 mt-1"><?php echo $total_downloads; ?></h3>
+        <div class="bg-white border border-gray-200 p-5 rounded-2xl text-left shadow-sm flex items-center gap-4">
+          <div class="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+            <i class="fa-solid fa-comments text-base"></i>
+          </div>
+          <div>
+            <span class="block text-[10px] font-bold text-gray-400 uppercase tracking-widest">Forum Topics</span>
+            <h3 class="text-xl font-extrabold text-gray-800"><?php echo count($forum_topics); ?></h3>
+          </div>
         </div>
       </div>
 
-      <!-- Graphs layout -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        <!-- Large Chart -->
-        <div class="lg:col-span-8 bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-4">
-          <h4 class="text-sm font-bold uppercase tracking-wider text-gray-700 border-b border-gray-100 pb-2 text-left">Monthly Registrations Activity</h4>
+      <!-- Chart.js Canvas Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div class="bg-white border border-gray-200 p-6 rounded-3xl shadow-sm text-left">
+          <h3 class="font-bold text-sm text-gray-700 uppercase tracking-wider mb-4">Registration Growth Rate</h3>
           <div class="h-64 relative">
-            <canvas id="monthlyRegistrationsChart"></canvas>
+            <canvas id="regGrowthChart"></canvas>
           </div>
         </div>
-
-        <!-- Right Side: Top Events -->
-        <div class="lg:col-span-4 bg-white p-6 rounded-3xl border border-gray-200 shadow-sm space-y-4">
-          <h4 class="text-sm font-bold uppercase tracking-wider text-gray-700 border-b border-gray-100 pb-2 text-left">Popular Event Categories</h4>
-          <div class="h-64 relative flex items-center justify-center">
-            <canvas id="categoriesChart" class="max-w-[200px]"></canvas>
+        <div class="bg-white border border-gray-200 p-6 rounded-3xl shadow-sm text-left">
+          <h3 class="font-bold text-sm text-gray-700 uppercase tracking-wider mb-4">Coworking Resource Distribution</h3>
+          <div class="h-64 relative">
+            <canvas id="resourceBookingChart"></canvas>
           </div>
         </div>
-
+        <div class="bg-white border border-gray-200 p-6 rounded-3xl shadow-sm text-left lg:col-span-2">
+          <h3 class="font-bold text-sm text-gray-700 uppercase tracking-wider mb-4">Forum Engagement Metrics</h3>
+          <div class="h-64 relative">
+            <canvas id="forumEngagementChart"></canvas>
+          </div>
+        </div>
       </div>
-
     </div>
 
     <!-- TAB 2: USER MANAGEMENT -->
@@ -276,15 +387,15 @@ foreach ($users as $u) {
             </thead>
             <tbody class="divide-y divide-gray-100" id="adminUsersTableBody">
               <?php foreach ($users as $u): ?>
-                <tr class="hover:bg-gray-50" data-verified="<?php echo intval($u['email_verified'] ?? 0); ?>">
+                <tr class="hover:bg-gray-50" data-verified="<?php echo intval($u['is_verified'] ?? 0); ?>">
                   <td class="px-6 py-4 font-bold text-gray-800"><?php echo htmlspecialchars($u['name']); ?></td>
                   <td class="px-6 py-4 text-xs font-mono">
                     <?php echo htmlspecialchars($u['email']); ?><br>
                     <span class="text-gray-400"><?php echo htmlspecialchars($u['mobile']); ?></span>
                   </td>
                   <td class="px-6 py-4">
-                    <span class="text-xs <?php echo ($u['email_verified'] ?? 0) == 1 ? 'text-green-600 bg-green-50' : 'text-gray-500 bg-gray-100'; ?> px-2.5 py-1 rounded-full font-bold uppercase">
-                      <?php echo ($u['email_verified'] ?? 0) == 1 ? 'Verified' : 'Unverified'; ?>
+                    <span class="text-xs <?php echo ($u['is_verified'] ?? 0) == 1 ? 'text-green-600 bg-green-50' : 'text-gray-500 bg-gray-100'; ?> px-2.5 py-1 rounded-full font-bold uppercase">
+                      <?php echo ($u['is_verified'] ?? 0) == 1 ? 'Verified' : 'Unverified'; ?>
                     </span>
                   </td>
                   <td class="px-6 py-4">
@@ -305,7 +416,7 @@ foreach ($users as $u) {
                     </span>
                   </td>
                   <td class="px-6 py-4 text-right space-x-1 whitespace-nowrap">
-                    <?php if (($u['email_verified'] ?? 0) == 0): ?>
+                    <?php if (($u['is_verified'] ?? 0) == 0): ?>
                       <button onclick="adminVerifyUser(<?php echo $u['id']; ?>)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-green-50 hover:bg-green-100 text-green-600 border border-green-200" title="Manually Verify Email">Verify</button>
                       <button onclick="adminResendVerification(<?php echo $u['id']; ?>)" class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200" title="Resend OTP Email">Resend</button>
                     <?php endif; ?>
@@ -323,6 +434,398 @@ foreach ($users as $u) {
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <!-- TAB: MEMBERSHIPS DESK -->
+    <div id="tab_memberships" class="admin-tab-pane hidden space-y-6">
+      <div class="text-left">
+        <h2 class="text-2xl font-extrabold font-['Outfit'] text-gray-800">Memberships Desk</h2>
+        <p class="text-xs text-gray-400 mt-1">Review and manage member tiers (Normal, Paid, Workstation) and membership billing status.</p>
+      </div>
+
+      <div class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left text-gray-600">
+            <thead class="text-xs uppercase bg-gray-50 text-gray-500 border-b border-gray-200">
+              <tr>
+                <th class="px-6 py-4">Member Name</th>
+                <th class="px-6 py-4">Email</th>
+                <th class="px-6 py-4">Membership Tier</th>
+                <th class="px-6 py-4">Status</th>
+                <th class="px-6 py-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <?php foreach ($users as $u): ?>
+                <tr class="hover:bg-gray-50">
+                  <td class="px-6 py-4 font-bold text-gray-800"><?php echo htmlspecialchars($u['name']); ?></td>
+                  <td class="px-6 py-4 font-mono text-xs"><?php echo htmlspecialchars($u['email']); ?></td>
+                  <td class="px-6 py-4">
+                    <span class="px-2.5 py-1 rounded text-[10px] font-bold uppercase <?php 
+                      echo ($u['membership_type'] ?? 'normal') === 'workstation_pro' ? 'bg-blue-50 text-blue-600 border border-blue-200' : (($u['membership_type'] ?? 'normal') === 'maker_pro' ? 'bg-green-50 text-green-600 border border-green-200' : 'bg-gray-100 text-gray-600');
+                    ?>">
+                      <?php echo htmlspecialchars($u['membership_type'] ?: 'normal'); ?>
+                    </span>
+                  </td>
+                  <td class="px-6 py-4">
+                    <?php
+                    $status_val = $u['membership_status'] ?: 'active';
+                    $status_class = 'bg-gray-150 text-gray-600 border-gray-200';
+                    if ($status_val === 'active') {
+                        $status_class = 'bg-green-100 text-green-700 border-green-200';
+                    } elseif ($status_val === 'pending_review') {
+                        $status_class = 'bg-yellow-50 text-yellow-700 border-yellow-250';
+                    } elseif ($status_val === 'expired') {
+                        $status_class = 'bg-red-50 text-red-700 border-red-200';
+                    } elseif ($status_val === 'cancelled') {
+                        $status_class = 'bg-gray-200 text-gray-600 border-gray-300';
+                    }
+                    ?>
+                    <span class="px-2.5 py-1 rounded text-[10px] font-bold uppercase border <?php echo $status_class; ?>">
+                      <?php echo htmlspecialchars($status_val); ?>
+                    </span>
+                    <?php if (!empty($u['payment_id'])): ?>
+                      <div class="text-[9px] text-gray-500 mt-1.5 max-w-[220px] leading-tight font-sans whitespace-normal" title="<?php echo htmlspecialchars($u['payment_id']); ?>">
+                        <i class="fa-solid fa-circle-info text-blue-500 mr-0.5"></i> <?php echo htmlspecialchars($u['payment_id']); ?>
+                      </div>
+                    <?php endif; ?>
+                  </td>
+                  <td class="px-6 py-4 text-right">
+                    <div class="flex gap-2 justify-end">
+                      <select onchange="updateUserMembership(<?php echo $u['id']; ?>, this.value, '<?php echo $u['membership_status'] ?: 'active'; ?>')" class="bg-gray-100 border border-gray-300 rounded-lg text-xs font-semibold px-2 py-1 text-gray-700 focus:outline-none focus:border-brandGreen uppercase" title="Change Tier">
+                        <option value="normal" <?php echo ($u['membership_type'] ?? 'normal') === 'normal' ? 'selected' : ''; ?>>Normal</option>
+                        <option value="maker_pro" <?php echo ($u['membership_type'] ?? 'normal') === 'maker_pro' ? 'selected' : ''; ?>>Maker Pro</option>
+                        <option value="workstation_pro" <?php echo ($u['membership_type'] ?? 'normal') === 'workstation_pro' ? 'selected' : ''; ?>>Workstation Pro</option>
+                      </select>
+                      
+                      <select onchange="updateUserMembership(<?php echo $u['id']; ?>, '<?php echo $u['membership_type'] ?: 'normal'; ?>', this.value)" class="bg-gray-100 border border-gray-300 rounded-lg text-xs font-semibold px-2 py-1 text-gray-700 focus:outline-none focus:border-brandGreen uppercase" title="Change Status">
+                        <option value="active" <?php echo ($u['membership_status'] ?? 'active') === 'active' ? 'selected' : ''; ?>>ACTIVE</option>
+                        <option value="pending_review" <?php echo ($u['membership_status'] ?? 'active') === 'pending_review' ? 'selected' : ''; ?>>PENDING</option>
+                        <option value="expired" <?php echo ($u['membership_status'] ?? 'active') === 'expired' ? 'selected' : ''; ?>>EXPIRED</option>
+                        <option value="cancelled" <?php echo ($u['membership_status'] ?? 'active') === 'cancelled' ? 'selected' : ''; ?>>CANCELLED</option>
+                      </select>
+                    </div>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Pending Upgrade Requests Section -->
+      <div class="pt-8 border-t border-gray-200 mt-8">
+        <div class="text-left mb-6">
+          <h3 class="text-xl font-extrabold font-['Outfit'] text-gray-800">Pending Upgrade Requests</h3>
+          <p class="text-xs text-gray-400 mt-1">Verify offline/bank payments and approve membership plan upgrades.</p>
+        </div>
+
+        <div class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left text-gray-600">
+              <thead class="text-xs uppercase bg-gray-50 text-gray-500 border-b border-gray-200">
+                <tr>
+                  <th class="px-6 py-4">User</th>
+                  <th class="px-6 py-4">Requested Plan</th>
+                  <th class="px-6 py-4">Billing Cycle</th>
+                  <th class="px-6 py-4">Amount</th>
+                  <th class="px-6 py-4">Coupon</th>
+                  <th class="px-6 py-4">Notes</th>
+                  <th class="px-6 py-4">Date</th>
+                  <th class="px-6 py-4">Status</th>
+                  <th class="px-6 py-4 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <?php
+                if (empty($upgrade_requests)):
+                ?>
+                  <tr>
+                    <td colspan="9" class="px-6 py-8 text-center text-gray-400">No upgrade requests submitted yet.</td>
+                  </tr>
+                <?php
+                else:
+                  foreach ($upgrade_requests as $req):
+                ?>
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4">
+                      <div class="font-bold text-gray-800"><?php echo htmlspecialchars($req['user_name']); ?></div>
+                      <div class="text-xs text-gray-400 font-mono"><?php echo htmlspecialchars($req['user_email']); ?></div>
+                    </td>
+                    <td class="px-6 py-4">
+                      <span class="px-2.5 py-1 rounded text-[10px] font-bold uppercase <?php 
+                        echo $req['requested_plan'] === 'workstation_pro' ? 'bg-blue-50 text-blue-600 border border-blue-200' : 'bg-green-50 text-green-600 border border-green-200';
+                      ?>">
+                        <?php echo htmlspecialchars($req['requested_plan'] === 'workstation_pro' ? 'Workstation Pro' : 'Maker Pro'); ?>
+                      </span>
+                    </td>
+                    <td class="px-6 py-4 text-xs font-semibold uppercase"><?php echo htmlspecialchars($req['billing_cycle']); ?></td>
+                    <td class="px-6 py-4 text-xs font-bold text-gray-800">₹<?php echo number_format($req['amount'], 2); ?></td>
+                    <td class="px-6 py-4 text-xs font-mono text-gray-500"><?php echo htmlspecialchars($req['coupon_code'] ?: 'None'); ?></td>
+                    <td class="px-6 py-4 text-xs text-gray-500 max-w-[150px] truncate" title="<?php echo htmlspecialchars($req['notes'] ?: ''); ?>">
+                      <?php echo htmlspecialchars($req['notes'] ?: '-'); ?>
+                    </td>
+                    <td class="px-6 py-4 text-xs text-gray-400"><?php echo date('M d, Y H:i', strtotime($req['created_at'])); ?></td>
+                    <td class="px-6 py-4">
+                      <?php
+                      $req_status = $req['status'] ?: 'pending';
+                      if ($req_status === 'approved') {
+                          $badge = 'bg-green-50 text-green-700 border border-green-200';
+                      } elseif ($req_status === 'rejected') {
+                          $badge = 'bg-red-50 text-red-700 border border-red-200';
+                      } else {
+                          $badge = 'bg-yellow-50 text-yellow-700 border border-yellow-200';
+                      }
+                      ?>
+                      <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase border <?php echo $badge; ?>">
+                        <?php echo htmlspecialchars($req_status); ?>
+                      </span>
+                    </td>
+                    <td class="px-6 py-4 text-right">
+                      <?php if ($req_status === 'pending'): ?>
+                        <div class="flex gap-1.5 justify-end">
+                          <button onclick="approveUpgradeRequest(<?php echo $req['id']; ?>)" class="px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white text-xs font-bold transition-all" title="Approve Request">
+                            <i class="fa-solid fa-check mr-1"></i> Approve
+                          </button>
+                          <button onclick="rejectUpgradeRequest(<?php echo $req['id']; ?>)" class="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all" title="Reject Request">
+                            <i class="fa-solid fa-xmark mr-1"></i> Reject
+                          </button>
+                        </div>
+                      <?php else: ?>
+                        <span class="text-xs text-gray-400 italic font-medium uppercase text-gray-400"><?php echo htmlspecialchars($req_status); ?></span>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php
+                  endforeach;
+                endif;
+                ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- TAB: BLOG PUBLISHER -->
+    <div id="tab_blogs" class="admin-tab-pane hidden space-y-6">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div class="text-left">
+          <h2 class="text-2xl font-extrabold font-['Outfit'] text-gray-800">Blog Publisher</h2>
+          <p class="text-xs text-gray-400 mt-1">Publish news updates, maker stories, and workshop project showcases.</p>
+        </div>
+        <button onclick="openAdminBlogModal()" class="px-4 py-2.5 rounded-xl font-bold bg-brandGreen text-brandBlack hover:bg-[#73a11c] text-xs flex items-center gap-1.5">
+          <i class="fa-solid fa-circle-plus"></i> Write Article
+        </button>
+      </div>
+
+      <div class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left text-gray-600">
+            <thead class="text-xs uppercase bg-gray-50 text-gray-500 border-b border-gray-200">
+              <tr>
+                <th class="px-6 py-4">Title</th>
+                <th class="px-6 py-4">Category</th>
+                <th class="px-6 py-4">Author</th>
+                <th class="px-6 py-4">Date Published</th>
+                <th class="px-6 py-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <?php if (empty($blogs)): ?>
+                <tr>
+                  <td colspan="5" class="py-8 text-center text-gray-500">No blog articles published yet.</td>
+                </tr>
+              <?php endif; ?>
+              <?php foreach ($blogs as $b): ?>
+                <tr class="hover:bg-gray-50" id="admin_blog_row_<?php echo $b['id']; ?>">
+                  <td class="px-6 py-4 font-bold text-gray-800"><?php echo htmlspecialchars($b['title']); ?></td>
+                  <td class="px-6 py-4 text-xs font-semibold text-gray-500"><?php echo htmlspecialchars($b['category']); ?></td>
+                  <td class="px-6 py-4 text-xs"><?php echo htmlspecialchars($b['author_name']); ?></td>
+                  <td class="px-6 py-4 text-xs"><?php echo $b['created_at']; ?></td>
+                  <td class="px-6 py-4 text-right">
+                    <button onclick="deleteAdminBlogPost(<?php echo $b['id']; ?>)" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-500 border border-red-200" title="Delete Post"><i class="fa-solid fa-trash-can"></i></button>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Create/Edit Blog Modal -->
+      <div id="adminBlogModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm hidden">
+        <div class="bg-[#151515] border border-white/10 rounded-[32px] p-8 max-w-xl w-full mx-4 shadow-2xl relative text-left">
+          <button onclick="closeAdminBlogModal()" class="absolute top-6 right-6 text-gray-500 hover:text-white transition-colors">
+            <i class="fa-solid fa-xmark text-xl"></i>
+          </button>
+          
+          <h3 class="text-xl font-extrabold text-white font-['Outfit'] mb-6">Write Blog Article</h3>
+          
+          <form id="adminBlogForm" onsubmit="saveAdminBlogPost(event)" class="space-y-4 text-xs text-gray-400">
+            <div>
+              <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Article Title</label>
+              <input type="text" id="blog_form_title" required class="w-full bg-brandBlack border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-brandGreen">
+            </div>
+            
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Category</label>
+                <select id="blog_form_cat" required class="w-full bg-brandBlack border border-white/10 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-brandGreen">
+                  <option value="Project Showcases">Project Showcases</option>
+                  <option value="Workshop Reports">Workshop Reports</option>
+                  <option value="Member Stories">Member Stories</option>
+                  <option value="Technology News">Technology News</option>
+                  <option value="MakerFest Updates">MakerFest Updates</option>
+                </select>
+              </div>
+              <div>
+                <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Status</label>
+                <select id="blog_form_status" required class="w-full bg-brandBlack border border-white/10 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-brandGreen">
+                  <option value="published">Published</option>
+                  <option value="draft">Draft</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Author Name</label>
+                <input type="text" id="blog_form_author" value="MakerSpace Admin" required class="w-full bg-brandBlack border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-brandGreen">
+              </div>
+              <div>
+                <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Banner Image URL</label>
+                <input type="text" id="blog_form_banner" placeholder="https://images.unsplash.com/..." class="w-full bg-brandBlack border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-brandGreen">
+              </div>
+            </div>
+
+            <div>
+              <label class="block font-bold mb-1 uppercase tracking-wider text-gray-500">Body Content (HTML allowed)</label>
+              <textarea id="blog_form_content" required rows="6" class="w-full bg-brandBlack border border-white/10 rounded-xl p-4 text-white focus:outline-none focus:border-brandGreen"></textarea>
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-brandGreen text-brandBlack hover:bg-[#73a11c] font-bold text-sm transition-all shadow-lg shadow-brandGreen/10">Publish Article</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: FORUMS MODERATOR -->
+    <div id="tab_forums" class="admin-tab-pane hidden space-y-6">
+      <div class="text-left">
+        <h2 class="text-2xl font-extrabold font-['Outfit'] text-gray-800">Forums Moderator</h2>
+        <p class="text-xs text-gray-400 mt-1">Review community discussion threads and remove posts violating lab guidelines.</p>
+      </div>
+
+      <div class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left text-gray-600">
+            <thead class="text-xs uppercase bg-gray-50 text-gray-500 border-b border-gray-200">
+              <tr>
+                <th class="px-6 py-4">Discussion Topic</th>
+                <th class="px-6 py-4">Category</th>
+                <th class="px-6 py-4">Posted By</th>
+                <th class="px-6 py-4">Upvotes</th>
+                <th class="px-6 py-4">Date</th>
+                <th class="px-6 py-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <?php if (empty($forum_topics)): ?>
+                <tr>
+                  <td colspan="6" class="py-8 text-center text-gray-500">No forum discussions active yet.</td>
+                </tr>
+              <?php endif; ?>
+              <?php foreach ($forum_topics as $t): ?>
+                <tr class="hover:bg-gray-50" id="admin_forum_row_<?php echo $t['id']; ?>">
+                  <td class="px-6 py-4 font-bold text-gray-800"><?php echo htmlspecialchars($t['title']); ?></td>
+                  <td class="px-6 py-4 text-xs font-semibold text-gray-500"><?php echo htmlspecialchars($t['category']); ?></td>
+                  <td class="px-6 py-4 text-xs"><?php echo htmlspecialchars($t['user_name']); ?></td>
+                  <td class="px-6 py-4 text-xs font-bold text-brandGreen"><?php echo intval($t['upvotes']); ?></td>
+                  <td class="px-6 py-4 text-xs"><?php echo $t['created_at']; ?></td>
+                  <td class="px-6 py-4 text-right">
+                    <button onclick="deleteForumTopic(<?php echo $t['id']; ?>)" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-500 border border-red-200" title="Delete Topic"><i class="fa-solid fa-trash-can"></i></button>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB: BADGES LOCKER -->
+    <div id="tab_badges" class="admin-tab-pane hidden space-y-6">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        <!-- Award Form Card -->
+        <div class="bg-white border border-gray-200 p-6 rounded-3xl shadow-sm text-left h-fit">
+          <h3 class="font-bold text-base text-gray-800 font-['Outfit'] mb-4">Award Maker Badge</h3>
+          <form id="awardBadgeForm" onsubmit="submitAwardBadge(event)" class="space-y-4 text-xs">
+            <div>
+              <label class="block font-semibold text-gray-500 mb-1">Select User</label>
+              <select id="badge_user_select" required class="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2.5 text-gray-700 focus:outline-none focus:border-brandGreen">
+                <option value="">-- Choose Member --</option>
+                <?php foreach ($users as $u): ?>
+                  <option value="<?php echo $u['id']; ?>"><?php echo htmlspecialchars($u['name']); ?> (<?php echo htmlspecialchars($u['email']); ?>)</option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div>
+              <label class="block font-semibold text-gray-500 mb-1">Badge Level</label>
+              <select id="badge_name_select" required class="w-full bg-gray-50 border border-gray-300 rounded-xl px-3 py-2.5 text-gray-700 focus:outline-none focus:border-brandGreen">
+                <option value="Bronze Maker">Bronze Maker</option>
+                <option value="Silver Maker">Silver Maker</option>
+                <option value="Gold Maker">Gold Maker</option>
+                <option value="Innovator">Innovator</option>
+                <option value="Elite Maker">Elite Maker</option>
+              </select>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-brandGreen text-brandBlack hover:bg-[#73a11c] font-bold text-xs transition-all shadow-md shadow-brandGreen/10 mt-2">Award Achievement</button>
+          </form>
+        </div>
+
+        <!-- Awarded History Table -->
+        <div class="lg:col-span-2 bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-sm">
+          <div class="p-6 border-b border-gray-150 text-left">
+            <h3 class="font-bold text-base text-gray-800 font-['Outfit']">Awarded Badges History</h3>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left text-gray-600">
+              <thead class="text-xs uppercase bg-gray-50 text-gray-500 border-b border-gray-200">
+                <tr>
+                  <th class="px-6 py-4">User Name</th>
+                  <th class="px-6 py-4">Awarded Achievement</th>
+                  <th class="px-6 py-4">Awarded Date</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <?php if (empty($user_badges)): ?>
+                  <tr>
+                    <td colspan="3" class="py-8 text-center text-gray-500">No achievement badges awarded yet. Use form on the left to start!</td>
+                  </tr>
+                <?php endif; ?>
+                <?php foreach ($user_badges as $ub): ?>
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 font-bold text-gray-800">
+                      <?php echo htmlspecialchars($ub['user_name']); ?><br>
+                      <span class="text-gray-400 font-mono text-[10px] font-normal"><?php echo htmlspecialchars($ub['user_email']); ?></span>
+                    </td>
+                    <td class="px-6 py-4">
+                      <span class="inline-flex items-center gap-1.5 px-3 py-1 bg-yellow-50 text-yellow-600 border border-yellow-200 text-xs font-bold rounded-lg uppercase">
+                        <i class="fa-solid fa-award"></i> <?php echo htmlspecialchars($ub['badge_name']); ?>
+                      </span>
+                    </td>
+                    <td class="px-6 py-4 text-xs text-gray-500"><?php echo $ub['awarded_at']; ?></td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
       </div>
     </div>
 
@@ -375,16 +878,47 @@ foreach ($users as $u) {
       </div>
     </div>
 
-    <!-- TAB 4: RSVP REGISTRATIONS -->
+    <!-- TAB 4: REGISTRATION MANAGEMENT -->
     <div id="tab_registrations" class="admin-tab-pane hidden space-y-6">
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div class="text-left">
-          <h2 class="text-2xl font-extrabold font-['Outfit'] text-white">RSVP Registrations</h2>
-          <p class="text-xs text-gray-500 mt-1">Audit attendee lists and export bookings logs.</p>
+          <h2 class="text-2xl font-extrabold font-['Outfit'] text-white">Registration Management</h2>
+          <p class="text-xs text-gray-500 mt-1">Audit, approve/reject attendee lists, search/filter and export bookings.</p>
         </div>
-        <button onclick="exportRegistrationsToCSV()" class="px-4 py-2.5 rounded-xl font-bold bg-[#1a1a1a] border border-white/10 hover:bg-white/5 text-white text-xs flex items-center gap-1.5">
-          <i class="fa-solid fa-file-csv"></i> Export CSV Spreadsheet
+        <button onclick="exportRegistrationsToCSV()" class="px-4 py-2.5 rounded-xl font-bold bg-[#1a1a1a] hover:bg-[#2a2a2a] text-white text-xs flex items-center gap-1.5" style="color: #ffffff !important; background-color: #1a1a1a !important; border: 1px solid rgba(255,255,255,0.1) !important;">
+          <i class="fa-solid fa-file-csv" style="color: #ffffff !important;"></i> Export CSV Spreadsheet
         </button>
+      </div>
+
+      <!-- Search & Filters -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-[#151515] p-5 rounded-2xl border border-white/5 text-xs text-gray-400">
+        <div>
+          <label class="block mb-1 font-bold text-gray-500 uppercase">Search Participant / Ticket / Event</label>
+          <input type="text" id="regSearchInput" placeholder="Type to search..." oninput="filterRegistrations()" class="w-full bg-brandBlack border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-brandGreen">
+        </div>
+        <div>
+          <label class="block mb-1 font-bold text-gray-500 uppercase">Filter by Event</label>
+          <select id="regEventFilter" onchange="filterRegistrations()" class="w-full bg-brandBlack border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-brandGreen">
+            <option value="all">All Events</option>
+            <?php 
+              $unique_events = array_unique(array_column($registrations, 'event_title'));
+              foreach ($unique_events as $title) {
+                  echo '<option value="' . htmlspecialchars($title) . '">' . htmlspecialchars($title) . '</option>';
+              }
+            ?>
+          </select>
+        </div>
+        <div>
+          <label class="block mb-1 font-bold text-gray-500 uppercase">Filter by Status</label>
+          <select id="regStatusFilter" onchange="filterRegistrations()" class="w-full bg-brandBlack border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-brandGreen">
+            <option value="all">All Statuses</option>
+            <option value="Pending">Pending</option>
+            <option value="Approved">Approved</option>
+            <option value="Rejected">Rejected</option>
+            <option value="Cancelled">Cancelled</option>
+            <option value="Attended">Attended</option>
+          </select>
+        </div>
       </div>
 
       <div class="glass border border-white/5 rounded-3xl overflow-hidden">
@@ -395,25 +929,55 @@ foreach ($users as $u) {
                 <th class="px-6 py-4">Ticket ID</th>
                 <th class="px-6 py-4">Participant details</th>
                 <th class="px-6 py-4">Target Session</th>
-                <th class="px-6 py-4">Checked Attendance</th>
                 <th class="px-6 py-4">Status</th>
+                <th class="px-6 py-4">Checked Attendance</th>
+                <th class="px-6 py-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-white/5">
+            <tbody class="divide-y divide-white/5" id="registrationsTableBody">
               <?php foreach ($registrations as $r): ?>
-                <tr class="hover:bg-white/2">
+                <tr class="hover:bg-white/2"
+                    data-search="<?php echo htmlspecialchars(strtolower($r['registration_id'] . ' ' . $r['user_name'] . ' ' . $r['user_email'] . ' ' . $r['event_title'])); ?>"
+                    data-event="<?php echo htmlspecialchars($r['event_title']); ?>"
+                    data-status="<?php echo htmlspecialchars($r['status']); ?>">
                   <td class="px-6 py-4 font-mono font-bold text-white text-xs"><?php echo $r['registration_id']; ?></td>
                   <td class="px-6 py-4 text-xs">
                     <strong class="text-gray-300"><?php echo htmlspecialchars($r['user_name']); ?></strong><br>
                     <span><?php echo htmlspecialchars($r['user_email']); ?></span>
                   </td>
                   <td class="px-6 py-4 text-xs font-semibold text-gray-300"><?php echo htmlspecialchars($r['event_title']); ?></td>
+                  <td class="px-6 py-4 text-xs font-bold uppercase">
+                    <?php 
+                      $status_color = 'text-gray-400 bg-gray-500/10 border-gray-500/20';
+                      if ($r['status'] === 'Approved') $status_color = 'text-brandGreen bg-brandGreen/10 border-brandGreen/20';
+                      else if ($r['status'] === 'Rejected' || $r['status'] === 'Cancelled') $status_color = 'text-red-400 bg-red-500/10 border-red-500/20';
+                      else if ($r['status'] === 'Attended') $status_color = 'text-blue-400 bg-blue-500/10 border-blue-500/20';
+                      else if ($r['status'] === 'Pending') $status_color = 'text-yellow-500 bg-yellow-500/10 border-yellow-500/20';
+                    ?>
+                    <span class="px-2.5 py-1 rounded border text-[10px] <?php echo $status_color; ?>">
+                      <?php echo htmlspecialchars($r['status']); ?>
+                    </span>
+                  </td>
                   <td class="px-6 py-4">
                     <span class="text-xs font-bold uppercase <?php echo $r['attendance_status'] === 'present' ? 'text-brandGreen' : 'text-gray-500'; ?>">
                       <?php echo $r['attendance_status'] === 'present' ? 'Present' : 'Absent'; ?>
                     </span>
                   </td>
-                  <td class="px-6 py-4 text-xs uppercase font-bold"><?php echo htmlspecialchars($r['status']); ?></td>
+                  <td class="px-6 py-4 text-right space-x-1.5 whitespace-nowrap">
+                    <button onclick="openParticipantDetailsModal(<?php echo htmlspecialchars(json_encode($r)); ?>)" class="px-2.5 py-1.5 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/25 rounded-lg text-xs font-bold transition-all" title="View Details"><i class="fa-solid fa-eye mr-1"></i> Details</button>
+                    
+                    <?php if ($r['status'] !== 'Approved' && $r['status'] !== 'Attended'): ?>
+                      <button onclick="updateRegistrationStatus('<?php echo $r['registration_id']; ?>', 'Approved')" class="px-2.5 py-1.5 bg-brandGreen/10 hover:bg-brandGreen/20 text-brandGreen border border-brandGreen/25 rounded-lg text-xs font-bold transition-all" title="Approve"><i class="fa-solid fa-check mr-1"></i> Approve</button>
+                    <?php endif; ?>
+                    
+                    <?php if ($r['status'] !== 'Rejected' && $r['status'] !== 'Cancelled'): ?>
+                      <button onclick="updateRegistrationStatus('<?php echo $r['registration_id']; ?>', 'Rejected')" class="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/25 rounded-lg text-xs font-bold transition-all" title="Reject"><i class="fa-solid fa-xmark mr-1"></i> Reject</button>
+                    <?php endif; ?>
+
+                    <?php if (($r['status'] === 'Approved' || $r['status'] === 'Registered') && $r['attendance_status'] !== 'present'): ?>
+                      <button onclick="updateRegistrationStatus('<?php echo $r['registration_id']; ?>', 'Attended')" class="px-2.5 py-1.5 bg-yellow-500/10 hover:bg-yellow-500/20 text-yellow-400 border border-yellow-500/25 rounded-lg text-xs font-bold transition-all" title="Mark Attended"><i class="fa-solid fa-clipboard-user mr-1"></i> Attended</button>
+                    <?php endif; ?>
+                  </td>
                 </tr>
               <?php endforeach; ?>
             </tbody>
@@ -461,57 +1025,60 @@ foreach ($users as $u) {
       </div>
     </div>
 
-    <!-- TAB 6: TESTIMONIALS -->
-    <div id="tab_testimonials" class="admin-tab-pane hidden space-y-6">
-      <div class="flex justify-between items-center">
-        <div class="text-left">
-          <h2 class="text-2xl font-extrabold font-['Outfit'] text-white">Testimonials CRUD</h2>
-          <p class="text-xs text-gray-500 mt-1">Manage testimonies displayed on About page.</p>
-        </div>
-        <button onclick="openTestimonialModal()" class="px-4 py-2.5 rounded-xl font-bold bg-brandGreen text-brandBlack hover:bg-[#73a11c] text-xs"><i class="fa-solid fa-circle-plus mr-1"></i> Add Quote</button>
-      </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <?php foreach ($testimonials as $t): ?>
-          <div class="glass p-6 rounded-2xl border border-white/5 text-left flex flex-col justify-between" id="admin_test_card_<?php echo $t['id']; ?>">
-            <p class="text-gray-400 text-xs italic mb-4 leading-normal">"<?php echo htmlspecialchars($t['text']); ?>"</p>
-            <div class="flex items-center justify-between border-t border-white/5 pt-4">
-              <div class="flex items-center gap-3">
-                <img src="<?php echo htmlspecialchars($t['image_url']); ?>" class="w-8 h-8 rounded-full object-cover">
-                <div>
-                  <h4 class="text-xs font-bold text-white"><?php echo htmlspecialchars($t['name']); ?></h4>
-                  <span class="text-[10px] text-brandGreen"><?php echo htmlspecialchars($t['role']); ?></span>
-                </div>
-              </div>
-              <button onclick="deleteAdminTestimonial(<?php echo $t['id']; ?>)" class="text-red-400 hover:text-red-300 text-xs font-semibold"><i class="fa-solid fa-trash-can mr-1"></i> Delete</button>
-            </div>
-          </div>
-        <?php endforeach; ?>
-      </div>
-    </div>
 
     <!-- TAB 7: CONTACT MESSAGES -->
     <div id="tab_messages" class="admin-tab-pane hidden space-y-6">
-      <div class="text-left">
-        <h2 class="text-2xl font-extrabold font-['Outfit'] text-white">Inbox Messages</h2>
-        <p class="text-xs text-gray-500 mt-1">Messages and partnership queries submitted from contact sheets.</p>
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-left">
+        <div>
+          <h2 class="text-2xl font-extrabold font-['Outfit'] text-white">Inbox Messages</h2>
+          <p class="text-xs text-gray-500 mt-1">Messages and partnership queries submitted from contact sheets.</p>
+        </div>
+        <!-- Filter buttons -->
+        <div class="flex gap-2 flex-wrap">
+          <button onclick="filterInbox('all')" id="inboxFilter-all"
+                  class="inbox-filter-btn px-4 py-1.5 rounded-lg text-xs font-bold bg-brandGreen text-brandBlack transition-all">
+            All
+          </button>
+          <button onclick="filterInbox('General Question')" id="inboxFilter-general"
+                  class="inbox-filter-btn px-4 py-1.5 rounded-lg text-xs font-bold bg-white/5 text-gray-300 hover:bg-white/10 border border-white/10 transition-all">
+            General Question
+          </button>
+          <button onclick="filterInbox('Donation Purpose')" id="inboxFilter-donation"
+                  class="inbox-filter-btn px-4 py-1.5 rounded-lg text-xs font-bold bg-white/5 text-gray-300 hover:bg-white/10 border border-white/10 transition-all">
+            Donation Purpose
+          </button>
+        </div>
       </div>
 
-      <div class="space-y-4">
+      <div class="space-y-4" id="inboxMessageList">
         <?php if (empty($contact_messages)): ?>
           <div class="glass p-8 rounded-2xl text-center text-gray-500 border border-white/5">No messages in inbox.</div>
         <?php else: ?>
-          <?php foreach ($contact_messages as $msg): ?>
-            <div class="glass p-6 rounded-2xl border border-white/5 text-left space-y-3">
-              <div class="flex justify-between items-center flex-wrap gap-2">
-                <div>
+          <?php foreach ($contact_messages as $msg):
+            $subj = htmlspecialchars($msg['subject'] ?? '');
+            $isDonation = (strtolower(trim($msg['subject'] ?? '')) === 'donation purpose');
+            $badgeClass = $isDonation
+              ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+              : 'bg-brandGreen/10 text-brandGreen border-brandGreen/20';
+            $badgeIcon = $isDonation ? 'fa-box-open' : 'fa-circle-question';
+          ?>
+            <div class="glass p-6 rounded-2xl border border-white/5 text-left space-y-3 inbox-msg-card" data-subject="<?php echo htmlspecialchars($msg['subject'] ?? 'General Question'); ?>">
+              <div class="flex justify-between items-start flex-wrap gap-2">
+                <div class="space-y-0.5">
                   <span class="block font-bold text-white text-sm"><?php echo htmlspecialchars($msg['name']); ?></span>
                   <span class="text-xs text-gray-500"><?php echo htmlspecialchars($msg['email']); ?> | Mobile: <?php echo htmlspecialchars($msg['mobile'] ?? 'N/A'); ?></span>
                 </div>
-                <span class="text-[10px] text-gray-500 font-semibold"><?php echo date('M d, Y h:i A', strtotime($msg['created_at'])); ?></span>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <!-- Category badge -->
+                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-bold border <?php echo $badgeClass; ?>">
+                    <i class="fa-solid <?php echo $badgeIcon; ?> text-[9px]"></i>
+                    <?php echo $subj ?: 'General Question'; ?>
+                  </span>
+                  <span class="text-[10px] text-gray-500 font-semibold"><?php echo date('M d, Y h:i A', strtotime($msg['created_at'])); ?></span>
+                </div>
               </div>
               <div class="border-t border-white/5 pt-3">
-                <span class="block text-xs font-bold text-brandGreen uppercase mb-1">Subject: <?php echo htmlspecialchars($msg['subject']); ?></span>
                 <p class="text-xs sm:text-sm text-gray-400 leading-relaxed"><?php echo htmlspecialchars($msg['message']); ?></p>
               </div>
             </div>
@@ -519,6 +1086,30 @@ foreach ($users as $u) {
         <?php endif; ?>
       </div>
     </div>
+
+    <script>
+    function filterInbox(category) {
+      // Update button styles
+      document.querySelectorAll('.inbox-filter-btn').forEach(btn => {
+        btn.classList.remove('bg-brandGreen','text-brandBlack');
+        btn.classList.add('bg-white/5','text-gray-300','border','border-white/10');
+      });
+      const activeId = category === 'all' ? 'inboxFilter-all'
+                     : category === 'General Question' ? 'inboxFilter-general'
+                     : 'inboxFilter-donation';
+      const activeBtn = document.getElementById(activeId);
+      if (activeBtn) {
+        activeBtn.classList.add('bg-brandGreen','text-brandBlack');
+        activeBtn.classList.remove('bg-white/5','text-gray-300','border','border-white/10');
+      }
+      // Show/hide cards
+      document.querySelectorAll('.inbox-msg-card').forEach(card => {
+        const subj = card.dataset.subject || '';
+        card.style.display = (category === 'all' || subj === category) ? '' : 'none';
+      });
+    }
+    </script>
+
 
     <!-- TAB 8: WEBSITE DESIGN SETTINGS -->
     <div id="tab_design" class="admin-tab-pane hidden space-y-6">
@@ -620,8 +1211,29 @@ foreach ($users as $u) {
             </div>
           </div>
           <div>
-            <label class="block text-gray-400 font-semibold mb-1 text-xs">Favicon Link Path</label>
-            <input type="text" name="design_favicon_url" class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen text-xs" value="<?php echo htmlspecialchars(getSetting('design_favicon_url', '/favicon.ico')); ?>">
+            <label class="block text-gray-400 font-semibold mb-2 text-xs">Favicon Link Path</label>
+            <div class="cms-img-upload-wrap">
+              <div class="flex items-center gap-3 mb-2">
+                <label class="flex items-center gap-2 cursor-pointer px-3 py-2 bg-[#8DC63F] hover:bg-[#6DA52A] text-black font-bold text-xs rounded-xl transition-all">
+                  <i class="fa-solid fa-folder-open"></i> Choose File
+                  <input type="file" accept="image/x-icon,image/png,image/svg+xml,image/*" class="hidden" onchange="uploadImageFile(this, 'design_favicon_url_input', 'favicon_img_preview')">
+                </label>
+                <span class="text-gray-500 text-[10px]">or paste URL / path below</span>
+                <img id="favicon_img_preview" src="<?php echo htmlspecialchars(getSetting('design_favicon_url', '/favicon.ico')); ?>" class="h-8 w-8 object-contain" onerror="this.style.display='none'" title="Current Favicon">
+              </div>
+              <input type="text" name="design_favicon_url" id="design_favicon_url_input" class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen text-xs" value="<?php echo htmlspecialchars(getSetting('design_favicon_url', '/favicon.ico')); ?>" oninput="updateImgPreview('design_favicon_url_input','favicon_img_preview')" placeholder="/favicon.ico">
+            </div>
+          </div>
+        </div>
+
+        <div class="border-t border-white/10 my-4 pt-4">
+          <h3 class="text-xs font-bold text-brandGreen uppercase tracking-wider mb-3">API & Authentication Settings</h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div>
+              <label class="block text-gray-400 font-semibold mb-1 text-xs">Google OAuth Client ID</label>
+              <input type="text" name="google_client_id" placeholder="your-client-id.apps.googleusercontent.com" class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen text-xs" value="<?php echo htmlspecialchars(getSetting('google_client_id', '')); ?>">
+              <span class="text-[10px] text-gray-500 mt-1 block">Configures Google Identity Services (One Tap & Google Login) on the web portal.</span>
+            </div>
           </div>
         </div>
 
@@ -816,50 +1428,7 @@ foreach ($users as $u) {
   </div>
 </div>
 
-<!-- Testimonial creation modal -->
-<div id="adminTestModal" class="fixed inset-0 bg-brandBlack/85 backdrop-blur-sm z-[99999] hidden flex items-center justify-center p-4">
-  <div class="bg-brandDarkGray border border-white/10 w-full max-w-md rounded-[32px] overflow-hidden shadow-2xl">
-    <div class="p-6 border-b border-white/5 bg-[#151515] flex justify-between items-center">
-      <h3 class="font-extrabold text-lg text-white font-['Outfit']">Add Testimonial Quote</h3>
-      <button onclick="closeTestimonialModal()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
-    </div>
-    <form id="adminTestForm" class="p-6 space-y-4 text-sm text-left">
-      <div>
-        <label class="block text-gray-400 font-semibold mb-1">Full Name</label>
-        <input type="text" name="name" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen">
-      </div>
-      <div>
-        <label class="block text-gray-400 font-semibold mb-1">Role / Subtitle</label>
-        <input type="text" name="role" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen" placeholder="e.g. Mechanical Student">
-      </div>
-      <div>
-        <label class="block text-gray-400 font-semibold mb-1">Testimonial Quote</label>
-        <textarea name="text" rows="3" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen"></textarea>
-      </div>
-      <div>
-        <label class="block text-gray-400 font-semibold mb-2">Avatar Photo</label>
-        <div class="cms-img-upload-wrap" data-target="test_image_url">
-          <div class="flex items-center gap-3 mb-2">
-            <label class="flex items-center gap-2 cursor-pointer px-4 py-2.5 bg-[#8DC63F] hover:bg-[#6DA52A] text-black font-bold text-xs rounded-xl transition-all">
-              <i class="fa-solid fa-folder-open"></i> Choose File
-              <input type="file" accept="image/*" class="hidden" onchange="uploadImageFile(this, 'test_image_url', 'test_img_preview')">
-            </label>
-            <span class="text-gray-500 text-xs">or paste URL below</span>
-          </div>
-          <input type="text" name="image_url" id="test_image_url" value="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80" class="w-full bg-brandBlack border border-white/10 rounded-xl p-3 text-white focus:outline-none focus:border-brandGreen" oninput="updateImgPreview('test_image_url','test_img_preview')">
-          <div class="mt-2 flex items-center gap-3">
-            <img id="test_img_preview" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=120&q=80" class="w-16 h-16 rounded-full object-cover border border-white/10" onerror="this.style.display='none'">
-            <span class="text-gray-500 text-xs">Avatar preview</span>
-          </div>
-        </div>
-      </div>
-      <div class="pt-4 flex justify-end gap-3">
-        <button type="button" onclick="closeTestimonialModal()" class="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 font-bold text-xs">Cancel</button>
-        <button type="submit" class="px-5 py-2.5 rounded-xl bg-brandGreen text-brandBlack font-extrabold text-xs shadow-lg shadow-brandGreen/10">Add Testimonial</button>
-      </div>
-    </form>
-  </div>
-</div>
+
 
 <!-- Custom Page Creation Modal -->
 <div id="adminPageModal" class="fixed inset-0 bg-brandBlack/85 backdrop-blur-sm z-[99999] hidden flex items-center justify-center p-4">
@@ -890,6 +1459,63 @@ foreach ($users as $u) {
         <button type="submit" class="px-5 py-2.5 rounded-xl bg-brandGreen text-brandBlack font-extrabold text-xs shadow-lg shadow-brandGreen/10">Create Page</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- Participant Details Modal -->
+<div id="participantDetailsModal" class="fixed inset-0 bg-brandBlack/85 backdrop-blur-sm z-[99999] hidden flex items-center justify-center p-4">
+  <div class="bg-brandDarkGray border border-white/10 w-full max-w-lg rounded-[32px] overflow-hidden shadow-2xl flex flex-col">
+    <div class="p-6 border-b border-white/5 bg-[#151515] flex justify-between items-center">
+      <h3 class="font-extrabold text-lg text-white font-['Outfit']">Participant Registration Details</h3>
+      <button onclick="closeParticipantDetailsModal()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+    </div>
+    <div class="p-6 space-y-4 text-sm text-left overflow-y-auto max-h-[75vh] text-gray-300">
+      
+      <!-- Profile details -->
+      <div class="space-y-3">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-brandGreen border-b border-white/5 pb-1">Profile Information</h4>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div><span class="text-gray-500 font-semibold block">Full Name</span><strong class="text-white" id="detName"></strong></div>
+          <div><span class="text-gray-500 font-semibold block">Email</span><strong class="text-white" id="detEmail"></strong></div>
+          <div><span class="text-gray-500 font-semibold block">Mobile</span><strong class="text-white" id="detMobile"></strong></div>
+          <div><span class="text-gray-500 font-semibold block">DOB</span><strong class="text-white" id="detDOB">N/A</strong></div>
+          <div><span class="text-gray-500 font-semibold block">Gender</span><strong class="text-white" id="detGender">N/A</strong></div>
+          <div><span class="text-gray-500 font-semibold block">Occupation</span><strong class="text-white" id="detOccupation">N/A</strong></div>
+        </div>
+      </div>
+
+      <!-- Academic details -->
+      <div class="space-y-3" id="detAcademicSection">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-brandGreen border-b border-white/5 pb-1">Academic Profile</h4>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <div><span class="text-gray-500 font-semibold block">College</span><strong class="text-white" id="detCollege">N/A</strong></div>
+          <div><span class="text-gray-500 font-semibold block">Branch</span><strong class="text-white" id="detBranch">N/A</strong></div>
+          <div><span class="text-gray-500 font-semibold block">Semester</span><strong class="text-white" id="detSemester">N/A</strong></div>
+          <div><span class="text-gray-500 font-semibold block">Student ID</span><strong class="text-white" id="detStudentID">N/A</strong></div>
+        </div>
+      </div>
+
+      <!-- Professional/Skills -->
+      <div class="space-y-3">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-brandGreen border-b border-white/5 pb-1">Skills & Experience</h4>
+        <div class="grid grid-cols-1 gap-2 text-xs">
+          <div><span class="text-gray-500 font-semibold block">Skills</span><p class="text-white bg-black/20 p-2.5 rounded-lg border border-white/5" id="detSkills">N/A</p></div>
+          <div><span class="text-gray-500 font-semibold block">Experience Level</span><strong class="text-white" id="detExperience">N/A</strong></div>
+        </div>
+      </div>
+
+      <!-- Custom Answers -->
+      <div class="space-y-3">
+        <h4 class="text-xs font-bold uppercase tracking-wider text-brandGreen border-b border-white/5 pb-1">Custom Form Responses</h4>
+        <div class="space-y-2 text-xs" id="detCustomAnswers">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <div class="pt-4 flex justify-end border-t border-white/5">
+        <button type="button" onclick="closeParticipantDetailsModal()" class="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 font-bold text-xs text-white">Close</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -980,66 +1606,8 @@ foreach ($users as $u) {
     }
 
 
-    // Chart layouts
+    // Chart layouts removed
     document.addEventListener("DOMContentLoaded", () => {
-        // Mock analytics data counts
-        const regCtx = document.getElementById('monthlyRegistrationsChart');
-        if (regCtx) {
-            new Chart(regCtx, {
-                type: 'line',
-                data: {
-                    labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-                    datasets: [{
-                        label: 'Registrations',
-                        data: [15, 30, 42, 65, 80, <?php echo $total_registrations; ?>],
-                        borderColor: '#8DC63F',
-                        backgroundColor: 'rgba(141, 198, 63, 0.1)',
-                        fill: true,
-                        tension: 0.3,
-                        borderWidth: 3
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: {
-                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                            ticks: { color: '#888' }
-                        },
-                        x: {
-                            grid: { display: false },
-                            ticks: { color: '#888' }
-                        }
-                    },
-                    plugins: {
-                        legend: { display: false }
-                    }
-                }
-            });
-        }
-
-        const catCtx = document.getElementById('categoriesChart');
-        if (catCtx) {
-            new Chart(catCtx, {
-                type: 'doughnut',
-                data: {
-                    labels: ['Workshops', 'Hackathons', 'Meetups'],
-                    datasets: [{
-                        data: [18, 8, 12],
-                        backgroundColor: ['#8DC63F', '#3B82F6', '#9CA3AF'],
-                        borderWidth: 0
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false }
-                    }
-                }
-            });
-        }
         populatePageDropdowns();
     });
 
@@ -1285,56 +1853,7 @@ foreach ($users as $u) {
         });
     }
 
-    // Testimonial modal triggers
-    function openTestimonialModal() {
-        document.getElementById("adminTestModal").classList.remove("hidden");
-    }
-    function closeTestimonialModal() {
-        document.getElementById("adminTestModal").classList.add("hidden");
-    }
 
-    // Testimonial Submit Form
-    const testForm = document.getElementById("adminTestForm");
-    if (testForm) {
-        testForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const formData = new FormData(testForm);
-
-            fetch("/api.php?action=create-testimonial", {
-                method: "POST",
-                body: formData
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.status === "success") {
-                    alert("Testimonial added!");
-                    window.location.reload();
-                } else {
-                    alert(data.message);
-                }
-            });
-        });
-    }
-
-    function deleteAdminTestimonial(id) {
-        if (!confirm("Delete this testimonial?")) return;
-
-        const formData = new FormData();
-        formData.append("id", id);
-
-        fetch("/api.php?action=delete-testimonial", {
-            method: "POST",
-            body: formData
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.status === "success") {
-                document.getElementById(`admin_test_card_${id}`).remove();
-            } else {
-                alert(data.message);
-            }
-        });
-    }
 
     // Export RSVPs to CSV (Excel compatible)
     function exportRegistrationsToCSV() {
@@ -1343,26 +1862,36 @@ foreach ($users as $u) {
         const rows = table.querySelectorAll("tr");
         
         for (let i = 0; i < rows.length; i++) {
-            const row = [], cols = rows[i].querySelectorAll("td, th");
+            // Respect search/filter filters: skip hidden table body rows
+            if (i > 0 && rows[i].style.display === "none") {
+                continue;
+            }
             
-            for (let j = 0; j < cols.length; j++) {
+            const row = [];
+            const cols = rows[i].querySelectorAll("td, th");
+            const colCount = cols.length;
+            
+            // Loop through all columns except the last one (Actions)
+            for (let j = 0; j < colCount - 1; j++) {
                 // Clean content and remove double spaces / lines
-                let data = cols[j].innerText.replace(/(\r\n|\n|\r)/gm, " ").replace(/(\s\s+)/gm, " ");
+                let data = cols[j].innerText.replace(/(\r\n|\n|\r)/gm, " ").replace(/(\s\s+)/gm, " ").trim();
                 data = data.replace(/"/g, '""'); // escape quotes
                 row.push('"' + data + '"');
             }
             csv.push(row.join(","));
         }
         
-        // Download trigger
-        const csvContent = "data:text/csv;charset=utf-8," + csv.join("\n");
-        const encodedUri = encodeURI(csvContent);
+        // Download trigger via Blob with UTF-8 BOM for Excel compatibility
+        const csvContent = "\uFEFF" + csv.join("\n");
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
-        link.setAttribute("download", `yuvalay_rsvps_export_${new Date().toISOString().substring(0, 10)}.csv`);
+        link.setAttribute("href", url);
+        link.setAttribute("download", `yuvalay_registrations_export_${new Date().toISOString().substring(0, 10)}.csv`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        URL.revokeObjectURL(url);
     }
 
     // === NEW DASHBOARD MODULES JS ===
@@ -2284,6 +2813,362 @@ foreach ($users as $u) {
             loadCustomPages();
         }
     };
+    function filterRegistrations() {
+        const query = document.getElementById("regSearchInput").value.toLowerCase();
+        const eventVal = document.getElementById("regEventFilter").value;
+        const statusVal = document.getElementById("regStatusFilter").value;
+        
+        const rows = document.querySelectorAll("#registrationsTableBody tr");
+        rows.forEach(row => {
+            const searchData = row.getAttribute("data-search");
+            const eventData = row.getAttribute("data-event");
+            const statusData = row.getAttribute("data-status");
+            
+            const matchSearch = searchData.includes(query);
+            const matchEvent = (eventVal === "all" || eventData === eventVal);
+            const matchStatus = (statusVal === "all" || statusData === statusVal);
+            
+            if (matchSearch && matchEvent && matchStatus) {
+                row.style.display = "";
+            } else {
+                row.style.display = "none";
+            }
+        });
+    }
+
+    function updateRegistrationStatus(regId, newStatus) {
+        if (!confirm(`Are you sure you want to change this registration status to "${newStatus}"?`)) {
+            return;
+        }
+        
+        const formData = new FormData();
+        formData.append("registration_id", regId);
+        formData.append("status", newStatus);
+        
+        fetch("/api.php?action=update-registration-status", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Registration status updated!");
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert("Error: " + data.message);
+            }
+        })
+        .catch(err => {
+            console.error(err);
+            alert("An error occurred updating registration status.");
+        });
+    }
+
+    function openParticipantDetailsModal(reg) {
+        document.getElementById("detName").innerText = reg.user_name || 'N/A';
+        document.getElementById("detEmail").innerText = reg.user_email || 'N/A';
+        document.getElementById("detMobile").innerText = reg.user_mobile || 'N/A';
+        document.getElementById("detDOB").innerText = reg.dob || 'N/A';
+        document.getElementById("detGender").innerText = reg.gender || 'N/A';
+        document.getElementById("detOccupation").innerText = reg.occupation || 'N/A';
+        
+        if (reg.occupation === 'Student' || reg.college) {
+            document.getElementById("detAcademicSection").style.display = 'block';
+            document.getElementById("detCollege").innerText = reg.college || 'N/A';
+            document.getElementById("detBranch").innerText = reg.branch || 'N/A';
+            document.getElementById("detSemester").innerText = reg.semester || 'N/A';
+            document.getElementById("detStudentID").innerText = reg.student_id || 'N/A';
+        } else {
+            document.getElementById("detAcademicSection").style.display = 'none';
+        }
+        
+        document.getElementById("detSkills").innerText = reg.skills || 'N/A';
+        document.getElementById("detExperience").innerText = reg.experience_level || 'N/A';
+        
+        const answersContainer = document.getElementById("detCustomAnswers");
+        answersContainer.innerHTML = '';
+        if (reg.answers) {
+            try {
+                const ans = JSON.parse(reg.answers);
+                const entries = Object.entries(ans);
+                if (entries.length > 0) {
+                    entries.forEach(([key, value]) => {
+                        const div = document.createElement("div");
+                        div.className = "bg-black/20 p-2.5 rounded-lg border border-white/5";
+                        div.innerHTML = `<span class="text-gray-500 font-semibold block uppercase text-[10px] tracking-wider">${key.replace(/_/g, ' ')}</span><p class="text-white mt-0.5">${value}</p>`;
+                        answersContainer.appendChild(div);
+                    });
+                } else {
+                    answersContainer.innerHTML = '<p class="text-gray-500 italic">No custom responses.</p>';
+                }
+            } catch(e) {
+                answersContainer.innerHTML = '<p class="text-gray-500 italic">No custom responses or format error.</p>';
+            }
+        } else {
+            answersContainer.innerHTML = '<p class="text-gray-500 italic">No custom responses.</p>';
+        }
+        
+        document.getElementById("participantDetailsModal").classList.remove("hidden");
+    }
+
+    function closeParticipantDetailsModal() {
+        document.getElementById("participantDetailsModal").classList.add("hidden");
+    }
+
+    // ---------------------------------------------------------
+    // NEW ADMIN PANEL OPERATIONS (MEMBERSHIPS, BLOGS, FORUMS, BADGES, CHARTS)
+    // ---------------------------------------------------------
+
+    function updateUserMembership(userId, newTier, newStatus) {
+        const formData = new FormData();
+        formData.append("user_id", userId);
+        formData.append("membership_type", newTier);
+        formData.append("membership_status", newStatus || "");
+
+        fetch("/api.php?action=update-membership", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Membership updated successfully!");
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert("Error: " + data.message);
+            }
+        });
+    }
+
+    function approveUpgradeRequest(requestId) {
+        if (!confirm("Are you sure you want to approve this upgrade request? Only do this after verifying the offline payment.")) {
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append("request_id", requestId);
+
+        fetch("/api.php?action=approve-upgrade-request", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Upgrade request approved and plan activated!");
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert("Error: " + data.message);
+            }
+        });
+    }
+
+    function rejectUpgradeRequest(requestId) {
+        if (!confirm("Are you sure you want to reject this request?")) {
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append("request_id", requestId);
+
+        fetch("/api.php?action=reject-upgrade-request", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Upgrade request rejected.");
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert("Error: " + data.message);
+            }
+        });
+    }
+
+    function openAdminBlogModal() {
+        document.getElementById("adminBlogForm").reset();
+        document.getElementById("adminBlogModal").classList.remove("hidden");
+    }
+
+    function closeAdminBlogModal() {
+        document.getElementById("adminBlogModal").classList.add("hidden");
+    }
+
+    function saveAdminBlogPost(event) {
+        event.preventDefault();
+        const title = document.getElementById("blog_form_title").value.trim();
+        const category = document.getElementById("blog_form_cat").value;
+        const status = document.getElementById("blog_form_status").value;
+        const author = document.getElementById("blog_form_author").value.trim();
+        const banner = document.getElementById("blog_form_banner").value.trim();
+        const content = document.getElementById("blog_form_content").value.trim();
+
+        const formData = new FormData();
+        formData.append("title", title);
+        formData.append("category", category);
+        formData.append("status", status);
+        formData.append("author_name", author);
+        formData.append("banner_image", banner);
+        formData.append("content", content);
+
+        fetch("/api.php?action=create-blog-post", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Blog article published!");
+                closeAdminBlogModal();
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert(data.message);
+            }
+        });
+    }
+
+    function deleteAdminBlogPost(blogId) {
+        if (!confirm("Are you sure you want to delete this blog article?")) return;
+        const formData = new FormData();
+        formData.append("id", blogId);
+
+        fetch("/api.php?action=delete-blog-post", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Blog article deleted.");
+                document.getElementById(`admin_blog_row_${blogId}`).remove();
+            } else {
+                alert(data.message);
+            }
+        });
+    }
+
+    function deleteForumTopic(topicId) {
+        if (!confirm("Are you sure you want to delete this forum topic?")) return;
+        const formData = new FormData();
+        formData.append("table", "forum_topics");
+        formData.append("id", topicId);
+
+        fetch("/api.php?action=delete-cms-item", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Discussion thread deleted.");
+                document.getElementById(`admin_forum_row_${topicId}`).remove();
+            } else {
+                alert(data.message);
+            }
+        });
+    }
+
+    function submitAwardBadge(event) {
+        event.preventDefault();
+        const userId = document.getElementById("badge_user_select").value;
+        const badgeName = document.getElementById("badge_name_select").value;
+
+        const formData = new FormData();
+        formData.append("user_id", userId);
+        formData.append("badge_name", badgeName);
+
+        fetch("/api.php?action=award-badge", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                showDashboardToast("Achievement badge awarded successfully!");
+                setTimeout(() => window.location.reload(), 1000);
+            } else {
+                alert("Error: " + data.message);
+            }
+        });
+    }
+
+    // Chart.js graphs initialization
+    document.addEventListener("DOMContentLoaded", () => {
+        // 1. Reg growth
+        const ctxReg = document.getElementById('regGrowthChart');
+        if (ctxReg) {
+            new Chart(ctxReg.getContext('2d'), {
+                type: 'line',
+                data: {
+                    labels: <?php echo json_encode(array_keys($monthly_regs)); ?>,
+                    datasets: [{
+                        label: 'Monthly Registrations',
+                        data: <?php echo json_encode(array_values($monthly_regs)); ?>,
+                        borderColor: '#8DC63F',
+                        backgroundColor: 'rgba(141, 198, 63, 0.05)',
+                        borderWidth: 2,
+                        tension: 0.3,
+                        fill: true
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        // 2. Coworking bookings
+        const ctxBooking = document.getElementById('resourceBookingChart');
+        if (ctxBooking) {
+            new Chart(ctxBooking.getContext('2d'), {
+                type: 'bar',
+                data: {
+                    labels: <?php echo json_encode(array_keys($resource_counts)); ?>,
+                    datasets: [{
+                        label: 'Total Bookings',
+                        data: <?php echo json_encode(array_values($resource_counts)); ?>,
+                        backgroundColor: ['#8DC63F', '#3B82F6'],
+                        borderWidth: 0,
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
+
+        // 3. Forum engagement
+        const ctxForum = document.getElementById('forumEngagementChart');
+        if (ctxForum) {
+            new Chart(ctxForum.getContext('2d'), {
+                type: 'pie',
+                data: {
+                    labels: <?php echo json_encode(array_keys($forum_stats)); ?>,
+                    datasets: [{
+                        data: <?php echo json_encode(array_values($forum_stats)); ?>,
+                        backgroundColor: ['#A855F7', '#EC4899'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false
+                }
+            });
+        }
+    });
 </script>
 
 <?php

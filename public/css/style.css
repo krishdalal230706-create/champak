@@ -109,6 +109,12 @@ html {
   background: linear-gradient(135deg, #8DC63F, #6DA52A);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+  display: inline-block;
+  padding-left: 4px;
+  padding-right: 4px;
+  margin-left: -4px;
+  margin-right: -4px;
+  vertical-align: bottom;
 }
 
 /* Step Form Progress Indicators */
@@ -232,6 +238,7 @@ body {
 
 .bg-brandDarkGray,
 .bg-\[\#0c0c0c\],
+.bg-\[\#0e0e0e\],
 .bg-\[\#151515\],
 .bg-zinc-900,
 .bg-gray-900 {

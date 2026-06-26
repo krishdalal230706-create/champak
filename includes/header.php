@@ -3,6 +3,7 @@
  * Global Header Template
  */
 if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(0);
     session_start();
 }
 
@@ -11,6 +12,23 @@ require_once __DIR__ . '/../config/db.php';
 // Initialize Database connection to fetch CMS Settings
 $dbObj = new Database();
 $conn = $dbObj->getConnection();
+
+// Format URL helper for subdirectory / root path compatibility
+if (!function_exists('format_url')) {
+    function format_url($url) {
+        if (empty($url)) return '';
+        if (preg_match('/^https?:\/\//i', $url)) {
+            return $url;
+        }
+        if (strpos($url, '/public/') === 0 || strpos($url, 'public/') === 0) {
+            $base_dir = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\');
+            $base_dir = str_replace('\\', '/', $base_dir);
+            $clean_url = ltrim($url, '/');
+            return ($base_dir ? $base_dir : '') . '/' . $clean_url;
+        }
+        return $url;
+    }
+}
 
 // Global Setting Helper Function
 if (!function_exists('getSetting')) {
@@ -63,12 +81,63 @@ if ($conn) {
 
 // User helper variables & Roles Mapping
 $is_logged_in = isset($_SESSION['user_id']);
+
+$membership_type = 'normal';
+$membership_status = 'active';
+
+if ($is_logged_in && isset($conn)) {
+    try {
+        $stmt = $conn->prepare("SELECT id, membership_type, membership_status FROM users WHERE id = :id");
+        $stmt->execute(['id' => $_SESSION['user_id']]);
+        $user_verify = $stmt->fetch();
+        if (!$user_verify) {
+            session_unset();
+            session_destroy();
+            $is_logged_in = false;
+            
+            $current_page = basename($_SERVER['PHP_SELF']);
+            if (in_array($current_page, ['admin.php', 'ticket.php', 'certificate.php'])) {
+                header("Location: /login.php");
+                exit;
+            }
+        } else {
+            $membership_type = strtolower($user_verify['membership_type'] ?: 'normal');
+            $membership_status = strtolower($user_verify['membership_status'] ?: 'active');
+            $_SESSION['membership_type'] = $membership_type;
+            $_SESSION['membership_status'] = $membership_status;
+        }
+    } catch (Exception $e) {}
+}
+
 $user_name = $is_logged_in ? $_SESSION['user_name'] : '';
 $user_role = $is_logged_in ? $_SESSION['user_role'] : '';
 
 // Permissions checks
 $is_admin = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'event_manager', 'resource_manager']);
 $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'editor']);
+
+$nav_menu_items = [
+    ['label' => 'Home', 'link' => '/index.php'],
+    [
+        'label' => 'About',
+        'link' => '#',
+        'dropdown' => [
+            ['label' => 'What We Do inside Yuvalay', 'link' => '/what-we-do.php'],
+            ['label' => 'Who We Are', 'link' => '/about.php'],
+            ['label' => 'INNOVATION LOGS', 'link' => '/blog.php'],
+            ['label' => 'Success Stories from Our Lab', 'link' => '/success-stories.php'],
+            ['label' => 'Contact Us', 'link' => '/contact.php'],
+        ]
+    ],
+    ['label' => 'Membership', 'link' => '/membership.php'],
+    ['label' => 'Events', 'link' => '/events.php'],
+    ['label' => 'Community', 'link' => '/community.php'],
+    ['label' => 'Contribute', 'link' => '/contribute.php'],
+    ['label' => 'Resources', 'link' => '/resources.php'],
+    ['label' => 'Forum', 'link' => '/forum.php'],
+    ['label' => 'Blog', 'link' => '/blog.php'],
+    ['label' => 'FAQ', 'link' => '/faq.php'],
+];
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -78,7 +147,7 @@ $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'edito
   <title><?php echo htmlspecialchars($meta_title); ?></title>
   <meta name="description" content="<?php echo htmlspecialchars($meta_description); ?>">
   <meta name="keywords" content="<?php echo htmlspecialchars($keywords); ?>">
-  <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars(getSetting('design_favicon_url', '/favicon.ico')); ?>">
+  <link rel="icon" type="image/x-icon" href="<?php echo htmlspecialchars(format_url(getSetting('design_favicon_url', '/favicon.ico'))); ?>">
   
   <!-- SEO Tags -->
   <meta property="og:title" content="<?php echo htmlspecialchars($meta_title); ?>">
@@ -109,7 +178,7 @@ $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'edito
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@10/swiper-bundle.min.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.css" />
-  <link rel="stylesheet" href="/public/css/style.css?v=<?php echo time(); ?>">
+  <link rel="stylesheet" href="<?php echo htmlspecialchars(format_url('/public/css/style.css?v=' . time())); ?>">
   
   <!-- Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -148,25 +217,47 @@ $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'edito
         <!-- Logo & Brand Name -->
         <div class="flex-shrink-0">
           <a href="/index.php" class="flex items-center group" data-cms-element="logo">
-            <img src="<?php echo htmlspecialchars(getSetting('design_logo_url', '/public/images/logo-light.png')); ?>" alt="Logo" class="h-14 w-auto object-contain group-hover:scale-102 transition-transform duration-300">
+            <img src="<?php echo htmlspecialchars(format_url(getSetting('design_logo_url', '/public/images/logo-light.png'))); ?>" alt="Logo" class="h-14 w-auto object-contain group-hover:scale-102 transition-transform duration-300">
           </a>
         </div>
 
-        <!-- Desktop Navigation Links loaded dynamically -->
         <div class="hidden md:flex items-center gap-0.5 xl:gap-1 flex-shrink-0">
           <?php
-          try {
-              $stmt = $conn->prepare("SELECT * FROM navigation_items ORDER BY display_order ASC");
-              $stmt->execute();
-              $nav_items = $stmt->fetchAll();
-              foreach ($nav_items as $item) {
+          foreach ($nav_menu_items as $item) {
+              if (isset($item['dropdown'])) {
+                  $is_any_active = false;
+                  foreach ($item['dropdown'] as $sub) {
+                      if (basename($_SERVER['PHP_SELF']) == basename($sub['link'])) {
+                          $is_any_active = true;
+                          break;
+                      }
+                  }
+                  $active_class = $is_any_active ? 'text-brandGreen bg-white/5 font-bold' : 'text-gray-600 hover:text-black hover:bg-white/5';
+                  ?>
+                  <div class="relative group py-1.5">
+                    <button class="px-2 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition-all duration-200 flex items-center gap-1 <?php echo $active_class; ?>">
+                      <?php echo htmlspecialchars($item['label']); ?>
+                      <i class="fa-solid fa-angle-down text-[10px] text-gray-400 group-hover:text-black transition-colors"></i>
+                    </button>
+                    <!-- Dropdown Menu -->
+                    <div class="absolute left-0 top-full pt-1 hidden group-hover:block w-64 z-50">
+                      <div class="bg-brandGreen rounded-xl shadow-xl border border-brandGreen/10 overflow-hidden py-1">
+                        <?php foreach ($item['dropdown'] as $sub): ?>
+                          <a href="<?php echo htmlspecialchars($sub['link']); ?>" 
+                             class="block px-4 py-3 text-xs xl:text-sm font-semibold text-[#1b2a09] hover:bg-black/5 transition-colors">
+                            <?php echo htmlspecialchars($sub['label']); ?>
+                          </a>
+                        <?php endforeach; ?>
+                      </div>
+                    </div>
+                  </div>
+                  <?php
+              } else {
                   $is_active = (basename($_SERVER['PHP_SELF']) == basename($item['link'])) || 
-                              ($page_name == 'home' && $item['link'] == '/index.php');
+                               ($page_name == 'home' && $item['link'] == '/index.php');
                   $active_class = $is_active ? 'text-brandGreen bg-white/5 font-bold' : 'text-gray-600 hover:text-black hover:bg-white/5';
-                  echo '<a href="' . htmlspecialchars($item['link']) . '" data-cms-item-id="' . $item['id'] . '" class="px-2 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition-all duration-200 ' . $active_class . '">' . htmlspecialchars($item['label']) . '</a>';
+                  echo '<a href="' . htmlspecialchars($item['link']) . '" class="px-2 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-medium transition-all duration-200 ' . $active_class . '">' . htmlspecialchars($item['label']) . '</a>';
               }
-          } catch(Exception $e) {
-              // fallback if tables fail
           }
           ?>
         </div>
@@ -175,9 +266,7 @@ $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'edito
         <div class="hidden md:flex items-center gap-1.5 xl:gap-2 flex-shrink-0">
           <?php if ($is_logged_in): ?>
             
-            <a href="/my-registrations.php" class="px-2 xl:px-2.5 py-1 rounded-lg text-xs xl:text-[13px] font-medium text-gray-600 hover:text-black hover:bg-white/5 flex items-center gap-1.5" title="My Registrations">
-              <i class="fa-solid fa-ticket-simple text-brandGreen"></i> <span class="hidden 2xl:inline">Registrations</span>
-            </a>
+            
 
             <?php if ($is_admin): ?>
               <!-- Admin Dash button -->
@@ -223,15 +312,20 @@ $can_edit = $is_logged_in && in_array($user_role, ['superadmin', 'admin', 'edito
     <div id="mobileMenuDrawer" class="hidden md:hidden border-t border-white/5 bg-brandBlack/95 backdrop-blur-xl transition-all duration-300">
       <div class="px-2 pt-3 pb-6 space-y-1 sm:px-3 text-center">
         <?php
-        if (isset($nav_items)) {
-            foreach ($nav_items as $item) {
+        foreach ($nav_menu_items as $item) {
+            if (isset($item['dropdown'])) {
+                echo '<div class="block px-4 pt-3 pb-1 text-xs font-bold text-gray-500 uppercase tracking-widest text-center">' . htmlspecialchars($item['label']) . '</div>';
+                foreach ($item['dropdown'] as $sub) {
+                    echo '<a href="' . htmlspecialchars($sub['link']) . '" class="block px-4 py-2.5 rounded-lg text-sm font-semibold text-gray-600 hover:text-brandGreen hover:bg-white/5 transition-all text-center">' . htmlspecialchars($sub['label']) . '</a>';
+                }
+            } else {
                 echo '<a href="' . htmlspecialchars($item['link']) . '" class="block px-4 py-3 rounded-lg text-base font-semibold text-gray-600 hover:text-brandGreen hover:bg-white/5 transition-all">' . htmlspecialchars($item['label']) . '</a>';
             }
         }
         ?>
         <div class="border-t border-white/10 my-4"></div>
         <?php if ($is_logged_in): ?>
-          <a href="/my-registrations.php" class="block px-4 py-3 rounded-lg text-base font-semibold text-brandGreen hover:bg-white/5"><i class="fa-solid fa-ticket-simple mr-2"></i>My Registrations</a>
+          
           <?php if ($is_admin): ?>
             <a href="/admin.php" class="block px-4 py-3 rounded-lg text-base font-semibold text-white bg-brandGreen/20 hover:bg-brandGreen/30"><i class="fa-solid fa-chart-line mr-2"></i>Admin Dashboard</a>
           <?php endif; ?>

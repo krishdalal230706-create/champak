@@ -3,6 +3,7 @@
  * Global REST API Router & Controller
  */
 if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(0);
     session_start();
 }
 
@@ -39,13 +40,20 @@ if (!function_exists('getSetting')) {
 
 // SMTP Email OTP dispatcher helper
 function sendOtpEmail($email, $otp) {
+    $username = defined('SMTP_USER') ? SMTP_USER : getSetting('smtp_username', 'yourgmail@gmail.com');
+    $password = defined('SMTP_PASS') ? SMTP_PASS : getSetting('smtp_password', 'gmail-app-password');
+
+    // Immediately bypass SMTP connection attempt if credentials are default or empty
+    if (empty($username) || $username === 'yourgmail@gmail.com' || empty($password) || $password === 'gmail-app-password') {
+        return false;
+    }
+
     $mail = new PHPMailer(true);
     try {
         $host = getSetting('smtp_host', 'smtp.gmail.com');
         $port = getSetting('smtp_port', '587');
         $secure = getSetting('smtp_secure', 'tls');
-        $username = getSetting('smtp_username', 'yourgmail@gmail.com');
-        $password = getSetting('smtp_password', 'gmail-app-password');
+        $site_name = getSetting('design_site_name', 'Yuvalay MakerSpace');
 
         $mail->isSMTP();
         $mail->Host = $host;
@@ -55,11 +63,24 @@ function sendOtpEmail($email, $otp) {
         $mail->SMTPSecure = $secure;
         $mail->Port = intval($port);
 
-        $mail->setFrom($username, getSetting('design_site_name', 'Yuvalay MakerSpace'));
+        $mail->setFrom($username, $site_name);
         $mail->addAddress($email);
 
-        $mail->Subject = 'Email Verification Code';
-        $mail->Body = "Welcome to Yuvalay MakerSpace.\n\nYour Email Verification Code is:\n\n$otp\n\nThis code will expire in 10 minutes.\n\nIf you did not create an account, please ignore this email.\n";
+        $mail->isHTML(true);
+        $mail->Subject = 'Your MakerSpace Verification Code';
+        $mail->Body    = "
+            <div style='font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 8px;'>
+                <h2 style='color: #8DC63F; text-align: center;'>MakerSpace Email Verification</h2>
+                <p>Welcome to Yuvalay MakerSpace.</p>
+                <p>Please use the following 6-digit verification code to complete your registration:</p>
+                <div style='text-align: center; margin: 30px 0;'>
+                    <span style='font-size: 32px; font-weight: bold; letter-spacing: 5px; color: #333; background: #f5f5f5; padding: 10px 20px; border-radius: 6px; border: 1px solid #ddd;'>" . $otp . "</span>
+                </div>
+                <p>This verification code is valid for 2 minutes. If you did not create an account, please ignore this email.</p>
+                <hr style='border: 0; border-top: 1px solid #eee;' />
+                <p style='font-size: 11px; color: #999; text-align: center;'>MakerSpace Innovations Lab</p>
+            </div>
+        ";
 
         $mail->send();
         return true;
@@ -82,6 +103,22 @@ function sendResponse($status, $message, $data = []) {
 function requireLogin() {
     if (!isset($_SESSION['user_id'])) {
         sendResponse('error', 'User authentication required. Please log in.');
+    }
+    global $conn;
+    if ($conn) {
+        try {
+            $stmt = $conn->prepare("SELECT id FROM users WHERE id = :id");
+            $stmt->execute(['id' => $_SESSION['user_id']]);
+            $user = $stmt->fetch();
+            if (!$user) {
+                // Destroy session if user not found
+                session_unset();
+                session_destroy();
+                sendResponse('error', 'User authentication required. Please log in.');
+            }
+        } catch (Exception $e) {
+            // Ignore DB errors to prevent locking out on DB issues
+        }
     }
 }
 
@@ -124,10 +161,7 @@ switch ($action) {
                 sendResponse('error', 'Your account has been suspended. Please contact administrator.');
             }
 
-            if (isset($user['email_verified']) && intval($user['email_verified']) === 0) {
-                $_SESSION['verification_email'] = $user['email'];
-                sendResponse('error', 'Please verify your email address before logging in.', ['not_verified' => true]);
-            }
+            // Verification check removed to allow direct login. Keep verification in registration phase only.
 
             $_SESSION['user_id'] = $user['id'];
             $_SESSION['user_name'] = $user['name'];
@@ -147,17 +181,138 @@ switch ($action) {
         }
         break;
 
+    case 'google-login':
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $id_token = trim($_POST['credential'] ?? '');
+
+        if (empty($id_token)) {
+            sendResponse('error', 'Google ID Token is missing');
+        }
+
+        // Get google_client_id from site settings
+        $google_client_id = getSetting('google_client_id', '');
+        if (empty($google_client_id)) {
+            sendResponse('error', 'Google Sign-In is not configured on this server (Google Client ID missing).');
+        }
+
+        // Validate Google ID Token via Google's tokeninfo API
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, "https://oauth2.googleapis.com/tokeninfo?id_token=" . urlencode($id_token));
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        $response_json = curl_exec($ch);
+        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curl_error = curl_error($ch);
+        curl_close($ch);
+
+        if ($http_code !== 200 || !$response_json) {
+            $err_msg = 'Failed to verify Google identity. Invalid token.';
+            if (!empty($curl_error)) {
+                $err_msg .= ' (cURL Error: ' . $curl_error . ')';
+            }
+            sendResponse('error', $err_msg);
+        }
+
+        $payload = json_decode($response_json, true);
+        if (!$payload || isset($payload['error_description'])) {
+            sendResponse('error', 'Google Token verification failed: ' . ($payload['error_description'] ?? 'Unknown error'));
+        }
+
+        // Validate payload elements (iss, aud, email_verified)
+        $issuer = $payload['iss'] ?? '';
+        $audience = $payload['aud'] ?? '';
+        $google_id = $payload['sub'] ?? '';
+        $email = trim($payload['email'] ?? '');
+        $name = trim($payload['name'] ?? '');
+        $email_verified = $payload['email_verified'] ?? false;
+
+        if (!in_array($issuer, ['accounts.google.com', 'https://accounts.google.com'])) {
+            sendResponse('error', 'Invalid token issuer.');
+        }
+
+        if ($audience !== $google_client_id) {
+            sendResponse('error', 'Invalid token audience (Client ID mismatch).');
+        }
+
+        if (empty($email) || empty($google_id)) {
+            sendResponse('error', 'Google account profile information is incomplete.');
+        }
+
+        // Match Google User to existing database records
+        try {
+            // 1. Search by google_id
+            $stmt = $conn->prepare("SELECT * FROM users WHERE google_id = :google_id");
+            $stmt->execute(['google_id' => $google_id]);
+            $user = $stmt->fetch();
+
+            if (!$user) {
+                // 2. Search by email
+                $stmt = $conn->prepare("SELECT * FROM users WHERE email = :email");
+                $stmt->execute(['email' => $email]);
+                $user = $stmt->fetch();
+
+                if ($user) {
+                    // Update user's google_id to link accounts and auto-verify since authenticated by Google
+                    $upd = $conn->prepare("UPDATE users SET google_id = :google_id, email_verified = 1, is_verified = 1 WHERE id = :id");
+                    $upd->execute([
+                        'google_id' => $google_id,
+                        'id' => $user['id']
+                    ]);
+                    // Reload updated user
+                    $user['google_id'] = $google_id;
+                    $user['email_verified'] = 1;
+                    $user['is_verified'] = 1;
+                } else {
+                    // 3. User does not exist, auto-create a new user (role: 'member') and verify email automatically
+                    $ins = $conn->prepare("INSERT INTO users (google_id, name, email, mobile, password_hash, role, status, email_verified, is_verified) VALUES (:google_id, :name, :email, NULL, NULL, 'member', 'approved', 1, 1)");
+                    $ins->execute([
+                        'google_id' => $google_id,
+                        'name' => !empty($name) ? $name : explode('@', $email)[0],
+                        'email' => $email
+                    ]);
+                    
+                    // Fetch newly created user
+                    $stmt = $conn->prepare("SELECT * FROM users WHERE id = :id");
+                    $stmt->execute(['id' => $conn->lastInsertId()]);
+                    $user = $stmt->fetch();
+                }
+            }
+
+            if ($user['status'] === 'suspended') {
+                sendResponse('error', 'Your account has been suspended. Please contact administrator.');
+            }
+
+            // Start Session
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_name'] = $user['name'];
+            $_SESSION['user_email'] = $user['email'];
+            $_SESSION['user_role'] = $user['role'];
+            $_SESSION['edit_mode'] = false;
+
+            sendResponse('success', 'Logged in successfully', [
+                'user' => [
+                    'id' => $user['id'],
+                    'name' => $user['name'],
+                    'role' => $user['role']
+                ]
+            ]);
+
+        } catch (Exception $e) {
+            sendResponse('error', 'Database error: ' . $e->getMessage());
+        }
+        break;
+
     case 'register':
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
         
-        // 1. IP Rate Limiting against spam registrations (Max 5 per hour)
+        // 1. IP Rate Limiting against spam registrations (Bypassed / Unlimited attempts allowed)
         try {
             $conn->exec("DELETE FROM registration_rate_limit WHERE created_at < DATE_SUB(NOW(), INTERVAL 1 HOUR)");
             $ip = $_SERVER['REMOTE_ADDR'];
             $stmtRate = $conn->prepare("SELECT COUNT(*) FROM registration_rate_limit WHERE ip_address = :ip");
             $stmtRate->execute(['ip' => $ip]);
             $rateCount = $stmtRate->fetchColumn();
-            if ($rateCount >= 5) {
+            if ($rateCount >= 999999) {
                 sendResponse('error', 'Too many registration attempts. Please try again in an hour.');
             }
         } catch (Exception $e) {
@@ -228,7 +383,7 @@ switch ($action) {
 
             // Insert User
             $pwdHash = password_hash($password, PASSWORD_DEFAULT);
-            $ins = $conn->prepare("INSERT INTO users (name, email, mobile, password_hash, role, status, email_verified) VALUES (:name, :email, :mobile, :pwd, :role, 'approved', 0)");
+            $ins = $conn->prepare("INSERT INTO users (name, email, mobile, password_hash, role, status, email_verified, is_verified) VALUES (:name, :email, :mobile, :pwd, :role, 'approved', 0, 0)");
             $ins->execute([
                 'name' => $name,
                 'email' => $email,
@@ -237,15 +392,18 @@ switch ($action) {
                 'role' => $role
             ]);
 
-            // Generate Secure 6-digit OTP
-            $otp = rand(100000, 999999);
+            $userId = $conn->lastInsertId();
 
-            // Store OTP in database
-            $conn->prepare("DELETE FROM email_verification WHERE email = :email")->execute(['email' => $email]);
-            $insOtp = $conn->prepare("INSERT INTO email_verification (email, otp, attempts, resends, last_resend_at) VALUES (:email, :otp, 0, 1, NOW())");
-            $insOtp->execute([
-                'email' => $email,
-                'otp' => $otp
+            // Generate secure 6-digit numeric OTP
+            $otp = sprintf("%06d", mt_rand(0, 999999));
+            $expiry = date('Y-m-d H:i:s', strtotime('+2 minutes'));
+
+            // Save OTP to the users table
+            $upd = $conn->prepare("UPDATE users SET reset_otp = :otp, otp_expiry = :expiry WHERE id = :id");
+            $upd->execute([
+                'otp' => $otp,
+                'expiry' => $expiry,
+                'id' => $userId
             ]);
 
             // Set session email for verification page
@@ -278,50 +436,87 @@ switch ($action) {
         }
 
         try {
-            $stmt = $conn->prepare("SELECT * FROM email_verification WHERE email = :email");
+            $stmt = $conn->prepare("SELECT * FROM users WHERE email = :email");
             $stmt->execute(['email' => $email]);
-            $record = $stmt->fetch();
+            $user = $stmt->fetch();
 
-            if (!$record) {
+            if (!$user) {
                 sendResponse('error', 'No active verification code found for this email. Please request a new one.');
             }
 
-            // Expiry check (10 minutes = 600 seconds)
-            $created = strtotime($record['created_at']);
-            if ((time() - $created) > 600) {
+            if (empty($user['reset_otp'])) {
+                sendResponse('error', 'No active verification code found. Please request a new code.');
+            }
+
+            if (strtotime($user['otp_expiry']) < time()) {
                 sendResponse('error', 'Verification code has expired. Please request a new code.');
             }
 
-            // Attempt limits check (Max 5 attempts)
-            if ($record['attempts'] >= 5) {
-                sendResponse('error', 'Maximum verification attempts exceeded. Please request a new code.');
-            }
-
             // Check if OTP matches
-            if ($record['otp'] !== $otp) {
-                // Increment attempts count
-                $upd = $conn->prepare("UPDATE email_verification SET attempts = attempts + 1 WHERE email = :email");
-                $upd->execute(['email' => $email]);
-                
-                $remaining = 5 - ($record['attempts'] + 1);
-                if ($remaining <= 0) {
-                    $conn->prepare("DELETE FROM email_verification WHERE email = :email")->execute(['email' => $email]);
-                    sendResponse('error', 'Maximum verification attempts reached. This OTP is now invalid. Please request a new one.');
-                }
-                sendResponse('error', "Incorrect verification code. $remaining attempts remaining.");
+            if ($user['reset_otp'] !== $otp) {
+                sendResponse('error', "Incorrect verification code. Please try again.");
             }
 
             // Success! Activate user and cleanup OTP
             $conn->beginTransaction();
-            $updUser = $conn->prepare("UPDATE users SET email_verified = 1 WHERE email = :email");
+            $updUser = $conn->prepare("UPDATE users SET is_verified = 1, email_verified = 1, reset_otp = NULL, otp_expiry = NULL WHERE email = :email");
             $updUser->execute(['email' => $email]);
-
-            $del = $conn->prepare("DELETE FROM email_verification WHERE email = :email");
-            $del->execute(['email' => $email]);
             $conn->commit();
 
             unset($_SESSION['verification_email']);
             sendResponse('success', 'Email verified successfully! You can now log in.');
+        } catch (Exception $e) {
+            if ($conn->inTransaction()) $conn->rollBack();
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'verify-account':
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $email = $_SESSION['verification_email'] ?? trim($_POST['email'] ?? '');
+        $otp = trim($_POST['otp'] ?? '');
+
+        if (empty($email)) {
+            sendResponse('error', 'Session expired. Please register or log in again.');
+        }
+        if (empty($otp) || strlen($otp) !== 6 || !is_numeric($otp)) {
+            sendResponse('error', 'Please enter a valid 6-digit OTP.');
+        }
+
+        try {
+            $stmt = $conn->prepare("SELECT * FROM users WHERE email = :email");
+            $stmt->execute(['email' => $email]);
+            $user = $stmt->fetch();
+
+            if (!$user) {
+                sendResponse('error', 'User account not found.');
+            }
+
+            if (empty($user['reset_otp'])) {
+                sendResponse('error', 'No active verification code found for this email. Please request a new one.');
+            }
+
+            // Check if OTP matches
+            if ($user['reset_otp'] !== $otp) {
+                sendResponse('error', 'Incorrect verification code. Please try again.');
+            }
+
+            // Expiry check (2 minutes)
+            if (strtotime($user['otp_expiry']) < time()) {
+                sendResponse('error', 'Verification code has expired. Please request a new code.');
+            }
+
+            // Success! Activate user and cleanup OTP
+            $conn->beginTransaction();
+            $updUser = $conn->prepare("UPDATE users SET is_verified = 1, email_verified = 1, reset_otp = NULL, otp_expiry = NULL WHERE email = :email");
+            $updUser->execute(['email' => $email]);
+            $conn->commit();
+
+            unset($_SESSION['verification_email']);
+
+            sendResponse('success', 'Email verified successfully! Please log in.', [
+                'redirect' => '/login.php'
+            ]);
         } catch (Exception $e) {
             if ($conn->inTransaction()) $conn->rollBack();
             sendResponse('error', $e->getMessage());
@@ -337,34 +532,24 @@ switch ($action) {
         }
 
         try {
-            $stmt = $conn->prepare("SELECT * FROM email_verification WHERE email = :email");
+            $stmt = $conn->prepare("SELECT * FROM users WHERE email = :email");
             $stmt->execute(['email' => $email]);
-            $record = $stmt->fetch();
+            $user = $stmt->fetch();
 
-            $resends = 1;
-            if ($record) {
-                $now = time();
-                $last_resend = $record['last_resend_at'] ? strtotime($record['last_resend_at']) : 0;
-                
-                // Max 3 resend requests per hour (3600 seconds)
-                if (($now - $last_resend) < 3600) {
-                    if ($record['resends'] >= 3) {
-                        $wait_time = 3600 - ($now - $last_resend);
-                        $mins = ceil($wait_time / 60);
-                        sendResponse('error', "Maximum resend limit reached. Please try again after $mins minutes.");
-                    }
-                    $resends = $record['resends'] + 1;
-                }
+            if (!$user) {
+                sendResponse('error', 'User account not found.');
             }
 
-            $otp = rand(100000, 999999);
+            // Generate secure 6-digit numeric OTP
+            $otp = sprintf("%06d", mt_rand(0, 999999));
+            $expiry = date('Y-m-d H:i:s', strtotime('+2 minutes'));
 
-            $conn->prepare("DELETE FROM email_verification WHERE email = :email")->execute(['email' => $email]);
-            $ins = $conn->prepare("INSERT INTO email_verification (email, otp, attempts, resends, last_resend_at) VALUES (:email, :otp, 0, :resends, NOW())");
-            $ins->execute([
-                'email' => $email,
+            // Save to users table
+            $upd = $conn->prepare("UPDATE users SET reset_otp = :otp, otp_expiry = :expiry WHERE email = :email");
+            $upd->execute([
                 'otp' => $otp,
-                'resends' => $resends
+                'expiry' => $expiry,
+                'email' => $email
             ]);
 
             $sent = sendOtpEmail($email, $otp);
@@ -384,7 +569,7 @@ switch ($action) {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
         $user_id = intval($_POST['user_id'] ?? 0);
         try {
-            $stmt = $conn->prepare("UPDATE users SET email_verified = 1 WHERE id = :id");
+            $stmt = $conn->prepare("UPDATE users SET email_verified = 1, is_verified = 1, reset_otp = NULL, otp_expiry = NULL WHERE id = :id");
             $stmt->execute(['id' => $user_id]);
             sendResponse('success', 'User manually verified successfully.');
         } catch (Exception $e) {
@@ -403,12 +588,16 @@ switch ($action) {
             if (!$user) sendResponse('error', 'User not found');
             $email = $user['email'];
 
-            $otp = rand(100000, 999999);
-            $conn->prepare("DELETE FROM email_verification WHERE email = :email")->execute(['email' => $email]);
-            $ins = $conn->prepare("INSERT INTO email_verification (email, otp, attempts, resends, last_resend_at) VALUES (:email, :otp, 0, 1, NOW())");
-            $ins->execute([
-                'email' => $email,
-                'otp' => $otp
+            // Generate secure 6-digit numeric OTP
+            $otp = sprintf("%06d", mt_rand(0, 999999));
+            $expiry = date('Y-m-d H:i:s', strtotime('+2 minutes'));
+
+            // Save to users table
+            $upd = $conn->prepare("UPDATE users SET reset_otp = :otp, otp_expiry = :expiry WHERE id = :id");
+            $upd->execute([
+                'otp' => $otp,
+                'expiry' => $expiry,
+                'id' => $user_id
             ]);
 
             $sent = sendOtpEmail($email, $otp);
@@ -484,6 +673,11 @@ switch ($action) {
         requireLogin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
         
+        // Event registration is available for normal users/members only
+        if (isset($_SESSION['user_role']) && in_array($_SESSION['user_role'], ['superadmin', 'admin', 'event_manager', 'resource_manager'])) {
+            sendResponse('error', 'Event registration is available for normal users/members only.');
+        }
+
         $evt_id = intval($_POST['event_id'] ?? 0);
         $user_id = $_SESSION['user_id'];
         
@@ -513,8 +707,8 @@ switch ($action) {
                 sendResponse('error', 'Registration full! No available seats.');
             }
 
-            // Check if already registered
-            $check = $conn->prepare("SELECT id FROM event_registrations WHERE event_id = :evt AND user_id = :usr AND status != 'Cancelled'");
+            // Check if already registered (only active registrations that are not cancelled or rejected)
+            $check = $conn->prepare("SELECT id FROM event_registrations WHERE event_id = :evt AND user_id = :usr AND status != 'Cancelled' AND status != 'Rejected'");
             $check->execute(['evt' => $evt_id, 'usr' => $user_id]);
             if ($check->fetch()) {
                 sendResponse('error', 'You are already registered for this event');
@@ -523,8 +717,8 @@ switch ($action) {
             // Generate Ticket Registration ID: YMS-EVT-XXXXX
             $reg_id = "YMS-" . strtoupper(substr(md5(uniqid(rand(), true)), 0, 8));
 
-            // Save Registration
-            $ins = $conn->prepare("INSERT INTO event_registrations (event_id, user_id, registration_id, answers, status) VALUES (:evt, :usr, :reg, :ans, 'Registered')");
+            // Save Registration (starts as Pending for admin review)
+            $ins = $conn->prepare("INSERT INTO event_registrations (event_id, user_id, registration_id, answers, status) VALUES (:evt, :usr, :reg, :ans, 'Pending')");
             $ins->execute([
                 'evt' => $evt_id,
                 'usr' => $user_id,
@@ -561,50 +755,65 @@ switch ($action) {
         }
         break;
 
-    case 'cancel-registration':
-        requireLogin();
+    case 'update-registration-status':
+        requireAdmin();
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        
         $reg_id = trim($_POST['registration_id'] ?? '');
-
+        $new_status = trim($_POST['status'] ?? '');
+        
+        if (empty($reg_id) || empty($new_status)) {
+            sendResponse('error', 'Missing registration_id or status');
+        }
+        
+        if (!in_array($new_status, ['Pending', 'Approved', 'Rejected', 'Cancelled', 'Attended'])) {
+            sendResponse('error', 'Invalid status code');
+        }
+        
         try {
             $conn->beginTransaction();
-
-            $stmt = $conn->prepare("SELECT * FROM event_registrations WHERE registration_id = :reg AND user_id = :usr AND status = 'Registered' FOR UPDATE");
-            $stmt->execute(['reg' => $reg_id, 'usr' => $_SESSION['user_id']]);
+            
+            $stmt = $conn->prepare("SELECT * FROM event_registrations WHERE registration_id = :reg FOR UPDATE");
+            $stmt->execute(['reg' => $reg_id]);
             $reg = $stmt->fetch();
-
+            
             if (!$reg) {
-                sendResponse('error', 'Registration record not found or already cancelled');
+                sendResponse('error', 'Registration record not found');
             }
-
-            // Cancel
-            $updReg = $conn->prepare("UPDATE event_registrations SET status = 'Cancelled' WHERE id = :id");
-            $updReg->execute(['id' => $reg['id']]);
-
-            // Add back seat
-            $updEvt = $conn->prepare("UPDATE events SET available_seats = available_seats + 1 WHERE id = :id");
-            $updEvt->execute(['id' => $reg['event_id']]);
-
+            
+            $old_status = $reg['status'];
+            
+            if ($old_status !== $new_status) {
+                $old_claims_seat = in_array($old_status, ['Registered', 'Pending', 'Approved', 'Attended']);
+                $new_claims_seat = in_array($new_status, ['Registered', 'Pending', 'Approved', 'Attended']);
+                
+                if ($old_claims_seat && !$new_claims_seat) {
+                    $updEvt = $conn->prepare("UPDATE events SET available_seats = available_seats + 1 WHERE id = :id");
+                    $updEvt->execute(['id' => $reg['event_id']]);
+                } else if (!$old_claims_seat && $new_claims_seat) {
+                    $stmtEvt = $conn->prepare("SELECT available_seats FROM events WHERE id = :id FOR UPDATE");
+                    $stmtEvt->execute(['id' => $reg['event_id']]);
+                    $evt = $stmtEvt->fetch();
+                    if ($evt && $evt['available_seats'] <= 0) {
+                        sendResponse('error', 'No seats available to approve this registration');
+                    }
+                    $updEvt = $conn->prepare("UPDATE events SET available_seats = available_seats - 1 WHERE id = :id");
+                    $updEvt->execute(['id' => $reg['event_id']]);
+                }
+                
+                if ($new_status === 'Attended') {
+                    $updReg = $conn->prepare("UPDATE event_registrations SET status = :status, attendance_status = 'present' WHERE id = :id");
+                    $updReg->execute(['status' => $new_status, 'id' => $reg['id']]);
+                } else {
+                    $updReg = $conn->prepare("UPDATE event_registrations SET status = :status WHERE id = :id");
+                    $updReg->execute(['status' => $new_status, 'id' => $reg['id']]);
+                }
+            }
+            
             $conn->commit();
-            sendResponse('success', 'Event registration cancelled successfully');
+            sendResponse('success', 'Registration status updated successfully');
         } catch (Exception $e) {
             if ($conn->inTransaction()) $conn->rollBack();
-            sendResponse('error', $e->getMessage());
-        }
-        break;
-
-    case 'get-my-registrations':
-        requireLogin();
-        try {
-            $stmt = $conn->prepare("SELECT r.*, e.title, e.event_date, e.event_time, e.venue, e.category 
-                                    FROM event_registrations r 
-                                    JOIN events e ON r.event_id = e.id 
-                                    WHERE r.user_id = :usr 
-                                    ORDER BY e.event_date DESC");
-            $stmt->execute(['usr' => $_SESSION['user_id']]);
-            $rows = $stmt->fetchAll();
-            sendResponse('success', 'Registrations fetched', ['registrations' => $rows]);
-        } catch (Exception $e) {
             sendResponse('error', $e->getMessage());
         }
         break;
@@ -1256,6 +1465,653 @@ switch ($action) {
                 'img' => $img
             ]);
             sendResponse('success', 'Testimonial created');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'update-membership':
+        requireLogin();
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $new_tier = trim($_POST['membership_type'] ?? 'normal');
+        $target_user_id = intval($_POST['user_id'] ?? 0);
+        $new_status = trim($_POST['membership_status'] ?? '');
+
+        if (empty($target_user_id)) {
+            sendResponse('error', 'Target user ID is required');
+        }
+
+        // Support both old and new values just in case, but normalize to lowercase
+        if (in_array(strtolower($new_tier), ['normal', 'free'])) {
+            $new_tier = 'normal';
+        } elseif (in_array(strtolower($new_tier), ['maker_pro', 'paid'])) {
+            $new_tier = 'maker_pro';
+        } elseif (in_array(strtolower($new_tier), ['workstation_pro', 'workstation'])) {
+            $new_tier = 'workstation_pro';
+        } else {
+            sendResponse('error', 'Invalid membership tier: ' . $new_tier);
+        }
+
+        if (empty($new_status)) {
+            $new_status = 'active';
+        } else {
+            // Map old status strings to new ones
+            $new_status = strtolower($new_status);
+            if ($new_status === 'free') {
+                $new_status = 'active';
+            } elseif ($new_status === 'payment_pending') {
+                $new_status = 'pending_review';
+            }
+        }
+
+        if (!in_array($new_status, ['active', 'pending_review', 'expired', 'cancelled'])) {
+            sendResponse('error', 'Invalid membership status: ' . $new_status);
+        }
+
+        try {
+            if ($new_status === 'active') {
+                $start_date = date('Y-m-d H:i:s');
+                $expiry_date = date('Y-m-d H:i:s', strtotime('+30 days'));
+                
+                $stmt = $conn->prepare("UPDATE users SET 
+                    membership_type = :tier, 
+                    membership_status = :status,
+                    payment_status = 'completed',
+                    start_date = :start_date,
+                    expiry_date = :expiry_date
+                    WHERE id = :id");
+                $stmt->execute([
+                    'tier' => $new_tier, 
+                    'status' => $new_status,
+                    'start_date' => $start_date,
+                    'expiry_date' => $expiry_date,
+                    'id' => $target_user_id
+                ]);
+            } else {
+                $stmt = $conn->prepare("UPDATE users SET 
+                    membership_type = :tier, 
+                    membership_status = :status,
+                    payment_status = 'unpaid',
+                    start_date = NULL,
+                    expiry_date = NULL
+                    WHERE id = :id");
+                $stmt->execute([
+                    'tier' => $new_tier, 
+                    'status' => $new_status,
+                    'id' => $target_user_id
+                ]);
+            }
+            
+            if ($target_user_id === $_SESSION['user_id']) {
+                $_SESSION['membership_type'] = $new_tier;
+                $_SESSION['membership_status'] = $new_status;
+            }
+            
+            sendResponse('success', 'Membership updated successfully by administrator');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'create-membership-order':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $new_tier = trim($_POST['membership_type'] ?? 'normal');
+        $billing_cycle = trim($_POST['billing_cycle'] ?? 'Monthly');
+        $coupon_code = trim($_POST['coupon_code'] ?? '');
+        $notes = trim($_POST['notes'] ?? '');
+        
+        // Normalize names
+        if (in_array(strtolower($new_tier), ['paid', 'maker_pro'])) {
+            $new_plan = 'maker_pro';
+        } elseif (in_array(strtolower($new_tier), ['workstation', 'workstation_pro'])) {
+            $new_plan = 'workstation_pro';
+        } else {
+            sendResponse('error', 'Invalid membership tier for purchase');
+        }
+        
+        // Calculate price based on plan and cycle
+        if ($new_plan === 'workstation_pro') {
+            if ($billing_cycle === 'Yearly') $price = 999 * 12 * 0.8;
+            elseif ($billing_cycle === 'Quarterly') $price = 999 * 3 * 0.9;
+            else $price = 999;
+        } else { // maker_pro
+            if ($billing_cycle === 'Yearly') $price = 299 * 12 * 0.8;
+            elseif ($billing_cycle === 'Quarterly') $price = 299 * 3 * 0.9;
+            else $price = 299;
+        }
+        
+        $user_id = $_SESSION['user_id'];
+
+        try {
+            $conn->beginTransaction();
+
+            // Insert into upgrade_requests
+            $stmt = $conn->prepare("INSERT INTO upgrade_requests (user_id, requested_plan, billing_cycle, amount, coupon_code, notes, status) 
+                VALUES (:uid, :plan, :cycle, :amount, :coupon, :notes, 'pending')");
+            $stmt->execute([
+                'uid' => $user_id,
+                'plan' => $new_plan,
+                'cycle' => $billing_cycle,
+                'amount' => $price,
+                'coupon' => $coupon_code ?: null,
+                'notes' => $notes ?: null
+            ]);
+
+            // Update user's membership status to pending_review, but do NOT change type yet
+            $stmt2 = $conn->prepare("UPDATE users SET membership_status = 'pending_review' WHERE id = :id");
+            $stmt2->execute(['id' => $user_id]);
+
+            $conn->commit();
+
+            // Sync session status
+            $_SESSION['membership_status'] = 'pending_review';
+
+            sendResponse('success', 'Your upgrade request has been submitted. Admin will verify payment and activate your membership within 24 hours.', [
+                'amount' => $price,
+                'requested_plan' => $new_plan
+            ]);
+        } catch (Exception $e) {
+            if ($conn->inTransaction()) {
+                $conn->rollBack();
+            }
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'approve-upgrade-request':
+        requireLogin();
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $request_id = intval($_POST['request_id'] ?? 0);
+        if (!$request_id) sendResponse('error', 'Request ID is required');
+
+        try {
+            $conn->beginTransaction();
+
+            // Fetch the request
+            $stmt = $conn->prepare("SELECT * FROM upgrade_requests WHERE id = :id");
+            $stmt->execute(['id' => $request_id]);
+            $request = $stmt->fetch();
+
+            if (!$request) {
+                throw new Exception('Upgrade request not found');
+            }
+
+            if ($request['status'] !== 'pending') {
+                throw new Exception('Request is already ' . $request['status']);
+            }
+
+            // Update request status to approved
+            $stmt = $conn->prepare("UPDATE upgrade_requests SET status = 'approved' WHERE id = :id");
+            $stmt->execute(['id' => $request_id]);
+
+            // Update user's membership details
+            $start_date = date('Y-m-d H:i:s');
+            $expiry_date = date('Y-m-d H:i:s', strtotime('+30 days'));
+
+            $stmt = $conn->prepare("UPDATE users SET 
+                membership_type = :plan, 
+                membership_status = 'active',
+                payment_status = 'completed',
+                start_date = :start_date,
+                expiry_date = :expiry_date
+                WHERE id = :uid");
+            $stmt->execute([
+                'plan' => $request['requested_plan'],
+                'start_date' => $start_date,
+                'expiry_date' => $expiry_date,
+                'uid' => $request['user_id']
+            ]);
+
+            $conn->commit();
+            sendResponse('success', 'Upgrade request approved and plan activated successfully.');
+        } catch (Exception $e) {
+            if ($conn->inTransaction()) $conn->rollBack();
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'reject-upgrade-request':
+        requireLogin();
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $request_id = intval($_POST['request_id'] ?? 0);
+        if (!$request_id) sendResponse('error', 'Request ID is required');
+
+        try {
+            $conn->beginTransaction();
+
+            // Fetch the request
+            $stmt = $conn->prepare("SELECT * FROM upgrade_requests WHERE id = :id");
+            $stmt->execute(['id' => $request_id]);
+            $request = $stmt->fetch();
+
+            if (!$request) {
+                throw new Exception('Upgrade request not found');
+            }
+
+            if ($request['status'] !== 'pending') {
+                throw new Exception('Request is already ' . $request['status']);
+            }
+
+            // Update request status to rejected
+            $stmt = $conn->prepare("UPDATE upgrade_requests SET status = 'rejected' WHERE id = :id");
+            $stmt->execute(['id' => $request_id]);
+
+            // Revert user's membership_status to active
+            $stmt = $conn->prepare("UPDATE users SET membership_status = 'active' WHERE id = :uid");
+            $stmt->execute(['uid' => $request['user_id']]);
+
+            $conn->commit();
+            sendResponse('success', 'Upgrade request rejected successfully.');
+        } catch (Exception $e) {
+            if ($conn->inTransaction()) $conn->rollBack();
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'verify-membership-payment':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $order_id = trim($_POST['order_id'] ?? '');
+        $payment_id = trim($_POST['payment_id'] ?? '');
+        $signature = trim($_POST['signature'] ?? '');
+        $status = trim($_POST['status'] ?? '');
+        $user_id = $_SESSION['user_id'];
+
+        if (empty($order_id)) {
+            sendResponse('error', 'Order ID is required');
+        }
+
+        try {
+            $stmt = $conn->prepare("SELECT * FROM users WHERE id = :id AND order_id = :order_id");
+            $stmt->execute(['id' => $user_id, 'order_id' => $order_id]);
+            $user = $stmt->fetch();
+
+            if (!$user) {
+                sendResponse('error', 'Invalid order verification request');
+            }
+
+            if ($status === 'success') {
+                $expected_signature = md5($order_id . $payment_id . 'makerspace_secret_key');
+                if ($signature !== $expected_signature) {
+                    $stmt = $conn->prepare("UPDATE users SET 
+                        membership_type = 'normal',
+                        membership_status = 'active',
+                        payment_status = 'failed',
+                        payment_id = :payment_id,
+                        expiry_date = NULL
+                        WHERE id = :id");
+                    $stmt->execute([
+                        'payment_id' => $payment_id,
+                        'id' => $user_id
+                    ]);
+                    
+                    $_SESSION['membership_type'] = 'normal';
+                    $_SESSION['membership_status'] = 'active';
+                    
+                    sendResponse('error', 'Payment signature verification failed');
+                }
+
+                $start_date = date('Y-m-d H:i:s');
+                $expiry_date = date('Y-m-d H:i:s', strtotime('+30 days'));
+
+                $stmt = $conn->prepare("UPDATE users SET 
+                    membership_status = 'active',
+                    payment_status = 'completed',
+                    payment_id = :payment_id,
+                    start_date = :start_date,
+                    expiry_date = :expiry_date
+                    WHERE id = :id");
+                $stmt->execute([
+                    'payment_id' => $payment_id,
+                    'start_date' => $start_date,
+                    'expiry_date' => $expiry_date,
+                    'id' => $user_id
+                ]);
+
+                $_SESSION['membership_type'] = $user['membership_type'];
+                $_SESSION['membership_status'] = 'active';
+
+                sendResponse('success', 'Membership activated successfully!', [
+                    'invoice_id' => 'INV-' . rand(100000, 999999),
+                    'payment_id' => $payment_id,
+                    'order_id' => $order_id,
+                    'start_date' => $start_date,
+                    'expiry_date' => $expiry_date
+                ]);
+
+            } else {
+                $stmt = $conn->prepare("UPDATE users SET 
+                    membership_type = 'normal',
+                    membership_status = 'active',
+                    payment_status = 'failed',
+                    payment_id = :payment_id,
+                    start_date = NULL,
+                    expiry_date = NULL
+                    WHERE id = :id");
+                $stmt->execute([
+                    'payment_id' => $payment_id ?: 'FAILED',
+                    'id' => $user_id
+                ]);
+
+                $_SESSION['membership_type'] = 'normal';
+                $_SESSION['membership_status'] = 'active';
+
+                sendResponse('error', 'Payment failed or cancelled by user');
+            }
+
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'submit-community-post':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $title = trim($_POST['title'] ?? '');
+        $content_post = trim($_POST['content'] ?? '');
+        $dept = trim($_POST['department'] ?? 'Computer');
+        $type_post = trim($_POST['type'] ?? 'problem');
+
+        if (empty($title) || empty($content_post)) {
+            sendResponse('error', 'Title and Content are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO community_posts (user_id, title, content, department, type) VALUES (:uid, :title, :content, :dept, :type)");
+            $stmt->execute([
+                'uid' => $_SESSION['user_id'],
+                'title' => $title,
+                'content' => $content_post,
+                'dept' => $dept,
+                'type' => $type_post
+            ]);
+            sendResponse('success', 'Community post submitted successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'submit-project-group':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $title = trim($_POST['title'] ?? '');
+        $description = trim($_POST['description'] ?? '');
+        $dept = trim($_POST['department'] ?? 'Computer');
+
+        if (empty($title) || empty($description)) {
+            sendResponse('error', 'Title and Description are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO project_groups (title, description, department, created_by) VALUES (:title, :desc, :dept, :uid)");
+            $stmt->execute([
+                'title' => $title,
+                'desc' => $description,
+                'dept' => $dept,
+                'uid' => $_SESSION['user_id']
+            ]);
+            sendResponse('success', 'Project group created successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'book-workspace':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $booking_date = trim($_POST['booking_date'] ?? '');
+        $start_time = trim($_POST['start_time'] ?? '');
+        $end_time = trim($_POST['end_time'] ?? '');
+        $resource_type = trim($_POST['resource_type'] ?? 'Co-working Desk');
+        $purpose = trim($_POST['purpose'] ?? '');
+
+        if (empty($booking_date) || empty($start_time) || empty($end_time)) {
+            sendResponse('error', 'Booking date, start time, and end time are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO workspace_bookings (user_id, booking_date, start_time, end_time, resource_type, purpose, status) VALUES (:uid, :bdate, :stime, :etime, :res, :purp, 'Approved')");
+            $stmt->execute([
+                'uid' => $_SESSION['user_id'],
+                'bdate' => $booking_date,
+                'stime' => $start_time,
+                'etime' => $end_time,
+                'res' => $resource_type,
+                'purp' => $purpose
+            ]);
+            sendResponse('success', 'Workspace booking confirmed');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'submit-workspace-task':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $title = trim($_POST['title'] ?? '');
+        $due_date = trim($_POST['due_date'] ?? '');
+
+        if (empty($title) || empty($due_date)) {
+            sendResponse('error', 'Task title and due date are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO workspace_tasks (user_id, title, due_date, status) VALUES (:uid, :title, :due, 'pending')");
+            $stmt->execute([
+                'uid' => $_SESSION['user_id'],
+                'title' => $title,
+                'due' => $due_date
+            ]);
+            sendResponse('success', 'Task added successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'toggle-workspace-task':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $task_id = intval($_POST['task_id'] ?? 0);
+
+        try {
+            $stmt = $conn->prepare("SELECT user_id, status FROM workspace_tasks WHERE id = :id");
+            $stmt->execute(['id' => $task_id]);
+            $task = $stmt->fetch();
+
+            if (!$task) {
+                sendResponse('error', 'Task not found');
+            }
+            if ($task['user_id'] !== $_SESSION['user_id']) {
+                sendResponse('error', 'Unauthorized to modify this task');
+            }
+
+            $new_status = ($task['status'] === 'completed') ? 'pending' : 'completed';
+            $upd = $conn->prepare("UPDATE workspace_tasks SET status = :status WHERE id = :id");
+            $upd->execute(['status' => $new_status, 'id' => $task_id]);
+            sendResponse('success', 'Task status toggled successfully', ['new_status' => $new_status]);
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'submit-forum-topic':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $title = trim($_POST['title'] ?? '');
+        $content_topic = trim($_POST['content'] ?? '');
+        $cat = trim($_POST['category'] ?? 'General');
+        $tags = trim($_POST['tags'] ?? '');
+
+        if (empty($title) || empty($content_topic)) {
+            sendResponse('error', 'Topic title and content are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO forum_topics (user_id, title, content, category, tags, upvotes) VALUES (:uid, :title, :content, :cat, :tags, 0)");
+            $stmt->execute([
+                'uid' => $_SESSION['user_id'],
+                'title' => $title,
+                'content' => $content_topic,
+                'cat' => $cat,
+                'tags' => $tags
+            ]);
+            sendResponse('success', 'Forum topic posted successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'submit-forum-reply':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $topic_id = intval($_POST['topic_id'] ?? 0);
+        $content_reply = trim($_POST['content'] ?? '');
+
+        if (empty($content_reply) || $topic_id <= 0) {
+            sendResponse('error', 'Reply content and valid topic ID are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO forum_replies (topic_id, user_id, content, upvotes) VALUES (:tid, :uid, :content, 0)");
+            $stmt->execute([
+                'tid' => $topic_id,
+                'uid' => $_SESSION['user_id'],
+                'content' => $content_reply
+            ]);
+            sendResponse('success', 'Reply posted successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'vote-forum-item':
+        requireLogin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $item_id = intval($_POST['item_id'] ?? 0);
+        $item_type = trim($_POST['item_type'] ?? 'topic'); // 'topic' or 'reply'
+
+        if (!in_array($item_type, ['topic', 'reply'])) {
+            sendResponse('error', 'Invalid vote item type');
+        }
+
+        try {
+            // Check if already voted
+            $chk = $conn->prepare("SELECT id FROM forum_votes WHERE user_id = :uid AND item_id = :iid AND item_type = :itype");
+            $chk->execute([
+                'uid' => $_SESSION['user_id'],
+                'iid' => $item_id,
+                'itype' => $item_type
+            ]);
+            $existing_vote = $chk->fetch();
+
+            if ($existing_vote) {
+                // Downvote / Remove vote
+                $del = $conn->prepare("DELETE FROM forum_votes WHERE id = :id");
+                $del->execute(['id' => $existing_vote['id']]);
+
+                if ($item_type === 'topic') {
+                    $upd = $conn->prepare("UPDATE forum_topics SET upvotes = GREATEST(0, upvotes - 1) WHERE id = :id");
+                } else {
+                    $upd = $conn->prepare("UPDATE forum_replies SET upvotes = GREATEST(0, upvotes - 1) WHERE id = :id");
+                }
+                $upd->execute(['id' => $item_id]);
+                
+                sendResponse('success', 'Vote retracted successfully', ['action' => 'retracted']);
+            } else {
+                // Upvote / Cast vote
+                $ins = $conn->prepare("INSERT INTO forum_votes (user_id, item_id, item_type) VALUES (:uid, :iid, :itype)");
+                $ins->execute([
+                    'uid' => $_SESSION['user_id'],
+                    'iid' => $item_id,
+                    'itype' => $item_type
+                ]);
+
+                if ($item_type === 'topic') {
+                    $upd = $conn->prepare("UPDATE forum_topics SET upvotes = upvotes + 1 WHERE id = :id");
+                } else {
+                    $upd = $conn->prepare("UPDATE forum_replies SET upvotes = upvotes + 1 WHERE id = :id");
+                }
+                $upd->execute(['id' => $item_id]);
+
+                sendResponse('success', 'Vote added successfully', ['action' => 'voted']);
+            }
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'create-blog-post':
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $title = trim($_POST['title'] ?? '');
+        $content_blog = trim($_POST['content'] ?? '');
+        $cat = trim($_POST['category'] ?? 'Project Showcases');
+        $banner = trim($_POST['banner_image'] ?? '');
+        $author = trim($_POST['author_name'] ?? 'MakerSpace Admin');
+        $status_blog = trim($_POST['status'] ?? 'published');
+
+        if (empty($title) || empty($content_blog)) {
+            sendResponse('error', 'Title and Content are required');
+        }
+
+        try {
+            $stmt = $conn->prepare("INSERT INTO blogs (title, content, category, banner_image, author_name, status) VALUES (:title, :content, :cat, :banner, :author, :status)");
+            $stmt->execute([
+                'title' => $title,
+                'content' => $content_blog,
+                'cat' => $cat,
+                'banner' => $banner,
+                'author' => $author,
+                'status' => $status_blog
+            ]);
+            sendResponse('success', 'Blog article published successfully');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'delete-blog-post':
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $id = intval($_POST['id'] ?? 0);
+
+        try {
+            $stmt = $conn->prepare("DELETE FROM blogs WHERE id = :id");
+            $stmt->execute(['id' => $id]);
+            sendResponse('success', 'Blog article deleted');
+        } catch (Exception $e) {
+            sendResponse('error', $e->getMessage());
+        }
+        break;
+
+    case 'award-badge':
+        requireAdmin();
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') sendResponse('error', 'Invalid request method');
+        $target_user_id = intval($_POST['user_id'] ?? 0);
+        $badge_name = trim($_POST['badge_name'] ?? '');
+
+        if ($target_user_id <= 0 || empty($badge_name)) {
+            sendResponse('error', 'Valid User ID and Badge Name are required');
+        }
+
+        try {
+            // Verify if badge already awarded to avoid duplicates
+            $chk = $conn->prepare("SELECT id FROM user_badges WHERE user_id = :uid AND badge_name = :badge");
+            $chk->execute(['uid' => $target_user_id, 'badge' => $badge_name]);
+            if ($chk->fetch()) {
+                sendResponse('error', 'Badge already awarded to this user');
+            }
+
+            $stmt = $conn->prepare("INSERT INTO user_badges (user_id, badge_name) VALUES (:uid, :badge)");
+            $stmt->execute([
+                'uid' => $target_user_id,
+                'badge' => $badge_name
+            ]);
+            sendResponse('success', 'Badge awarded successfully');
         } catch (Exception $e) {
             sendResponse('error', $e->getMessage());
         }

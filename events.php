@@ -33,7 +33,15 @@ $categories = [
     'Workshops', 'Hackathons', 'Training Programs', 'Meetups', 
     'Competitions', 'Seminars', 'Webinars', 'Community Events'
 ];
+$is_admin_user = false;
+if ($is_logged_in && in_array($_SESSION['user_role'], ['superadmin', 'admin', 'event_manager', 'resource_manager'])) {
+    $is_admin_user = true;
+}
 ?>
+<script>
+  window.isAdminUser = <?php echo $is_admin_user ? 'true' : 'false'; ?>;
+</script>
+
 
 <!-- Calendar JS and QR Code generation scripts -->
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.8/index.global.min.js"></script>
@@ -460,14 +468,9 @@ $categories = [
           <a href="#" id="downloadTicketLink" class="w-full text-center py-3 bg-[#8DC63F] hover:bg-[#73a11c] text-brandBlack font-extrabold text-xs rounded-xl shadow-lg shadow-brandGreen/10 transition-all flex items-center justify-center gap-1.5">
             <i class="fa-solid fa-file-pdf"></i> Download Ticket PDF
           </a>
-          <div class="grid grid-cols-2 gap-2">
-            <a href="https://calendar.google.com" target="_blank" class="text-center py-2.5 bg-brandDarkGray hover:bg-white/5 border border-white/5 text-xs text-gray-300 font-bold rounded-xl transition-all">
-              Google Calendar
-            </a>
-            <a href="/my-registrations.php" class="text-center py-2.5 bg-brandDarkGray hover:bg-white/5 border border-white/5 text-xs text-brandGreen font-bold rounded-xl transition-all">
-              My Registrations
-            </a>
-          </div>
+          <a href="https://calendar.google.com" target="_blank" class="w-full text-center py-2.5 bg-brandDarkGray hover:bg-white/5 border border-white/5 text-xs text-gray-300 font-bold rounded-xl transition-all">
+            Google Calendar
+          </a>
         </div>
       </div>
 
@@ -628,7 +631,7 @@ $categories = [
         document.getElementById("modalRequirements").innerText = evt.requirements || 'No specific tools required.';
         
         // Load default maps embed
-        const mapsEmbed = evt.google_map_url || "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.012351280385!2d73.1895781!3d22.3153664!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc88dfc5c7865%3A0xa6ebbb363a0d5b!2sVadodara%2C%20Gujarat!5e0!3m2!1sen!2sin!4v1700000000000!5m2!1sen!2sin";
+        const mapsEmbed = evt.google_map_url || "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3691.673849509618!2d73.15170067520448!3d22.290656679704256!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395fc8847871b69d%3A0x608e6f1f58999818!2sYuvalay!5e0!3m2!1sen!2sin!4v1719345000000!5m2!1sen!2sin";
         document.getElementById("modalMapFrame").src = mapsEmbed;
 
         // Share button logic
@@ -641,7 +644,11 @@ $categories = [
         const dateDeadline = new Date(evt.registration_deadline);
         const dateNow = new Date();
 
-        if (dateDeadline < dateNow) {
+        if (window.isAdminUser) {
+            registerBtn.disabled = true;
+            registerBtn.innerText = "Members Only";
+            registerBtn.className = "px-6 py-2.5 rounded-xl bg-white/5 text-gray-500 text-xs cursor-not-allowed";
+        } else if (dateDeadline < dateNow) {
             registerBtn.disabled = true;
             registerBtn.innerText = "Deadline Passed";
             registerBtn.className = "px-6 py-2.5 rounded-xl bg-white/5 text-gray-500 text-xs cursor-not-allowed";

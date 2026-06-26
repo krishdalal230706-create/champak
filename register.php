@@ -2,11 +2,14 @@
 /**
  * User Registration Page Template
  */
-require_once __DIR__ . '/includes/header.php';
+if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(0);
+    session_start();
+}
 
 // Redirect if already logged in
-if ($is_logged_in) {
-    header("Location: /my-registrations.php");
+if (isset($_SESSION['user_id'])) {
+    header("Location: /index.php");
     exit;
 }
 
@@ -15,6 +18,11 @@ if (!in_array($selected_role, ['member', 'volunteer', 'mentor'])) {
     $selected_role = 'member';
 }
 
+require_once __DIR__ . '/includes/header.php';
+?>
+<!-- Google Identity Services SDK -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<?php
 $recaptcha_site_key = getSetting('recaptcha_site_key', '');
 if (!empty($recaptcha_site_key)): ?>
   <script src="https://www.google.com/recaptcha/api.js?render=<?php echo htmlspecialchars($recaptcha_site_key); ?>"></script>
@@ -91,15 +99,8 @@ if (!empty($recaptcha_site_key)): ?>
           </div>
         </div>
 
-        <!-- Role Selection -->
-        <div>
-          <label class="block text-gray-400 font-semibold mb-1">Join Space As</label>
-          <select name="role" required class="w-full bg-brandBlack border border-white/10 rounded-xl p-3.5 text-white focus:outline-none focus:border-brandGreen text-sm">
-            <option value="member" <?php echo $selected_role === 'member' ? 'selected' : ''; ?>>Community Member (Free Access)</option>
-            <option value="volunteer" <?php echo $selected_role === 'volunteer' ? 'selected' : ''; ?>>Space Volunteer</option>
-            <option value="mentor" <?php echo $selected_role === 'mentor' ? 'selected' : ''; ?>>Technical Mentor</option>
-          </select>
-        </div>
+        <!-- Role Selection (Hidden) -->
+        <input type="hidden" name="role" value="<?php echo htmlspecialchars($selected_role); ?>">
 
         <button type="submit" class="w-full text-center py-4 bg-[#8DC63F] hover:bg-[#73a11c] text-brandBlack font-extrabold text-xs rounded-xl shadow-lg shadow-brandGreen/15 transition-all">
           Create Account
@@ -108,6 +109,24 @@ if (!empty($recaptcha_site_key)): ?>
 
       <div class="text-center text-xs text-gray-500 pt-2 border-t border-white/5">
         Already have an account? <a href="/login.php" class="text-brandGreen hover:underline font-bold">Login Here</a>
+      </div>
+
+      <!-- Google signup integration -->
+      <?php $google_client_id = getSetting('google_client_id', ''); ?>
+      <div class="space-y-4 pt-4 border-t border-white/5">
+        <div class="relative flex py-2 items-center">
+            <div class="flex-grow border-t border-white/5"></div>
+            <span class="flex-shrink mx-4 text-[10px] text-gray-600 font-bold uppercase tracking-widest">or sign up with</span>
+            <div class="flex-grow border-t border-white/5"></div>
+        </div>
+
+        <?php if (!empty($google_client_id)): ?>
+          <div id="googleBtnContainer" class="w-full flex justify-center overflow-hidden rounded-xl"></div>
+        <?php else: ?>
+          <button onclick="alert('Google Sign-In is not configured yet. Set Google Client ID in the Admin Panel.')" class="w-full text-center py-3 bg-brandBlack hover:bg-white/5 border border-white/10 rounded-xl text-gray-400 hover:text-white font-semibold text-xs transition-all flex items-center justify-center gap-2">
+            <i class="fa-brands fa-google text-sm"></i> Google Sign-Up (Pending Setup)
+          </button>
+        <?php endif; ?>
       </div>
 
     </div>
@@ -238,6 +257,63 @@ if (!empty($recaptcha_site_key)): ?>
             <?php endif; ?>
         });
     }
+
+    function handleCredentialResponse(response) {
+        const errDiv = document.getElementById("registerError");
+        if (!response.credential) {
+            errDiv.innerText = "Failed to obtain Google login credentials.";
+            errDiv.classList.remove("hidden");
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append("credential", response.credential);
+
+        fetch("/api.php?action=google-login", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                errDiv.classList.add("hidden");
+                window.location.href = "/index.php";
+            } else {
+                errDiv.innerText = data.message;
+                errDiv.classList.remove("hidden");
+            }
+        })
+        .catch(err => {
+            console.error(err);
+            errDiv.innerText = "Network connection failed during Google Authentication.";
+            errDiv.classList.remove("hidden");
+        });
+    }
+
+    <?php if (!empty($google_client_id)): ?>
+    window.addEventListener('load', () => {
+        if (typeof google !== 'undefined') {
+            google.accounts.id.initialize({
+                client_id: "<?php echo htmlspecialchars($google_client_id); ?>",
+                callback: handleCredentialResponse,
+                auto_select: false
+            });
+            google.accounts.id.renderButton(
+                document.getElementById("googleBtnContainer"),
+                { 
+                    theme: "dark", 
+                    size: "large", 
+                    width: document.getElementById("googleBtnContainer").clientWidth || 380,
+                    text: "signup_with",
+                    shape: "rectangular"
+                }
+            );
+            google.accounts.id.prompt(); // Shows Google One Tap prompt
+        } else {
+            console.error("Google Identity Services script failed to load.");
+        }
+    });
+    <?php endif; ?>
 </script>
 
 <?php

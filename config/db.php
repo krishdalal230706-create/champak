@@ -3,12 +3,19 @@
  * Database Connection Config
  */
 
+if (!defined('SMTP_USER')) {
+    define('SMTP_USER', 'krishdalal230706@gmail.com');
+}
+if (!defined('SMTP_PASS')) {
+    define('SMTP_PASS', 'djtl mcsi twkw yshh');
+}
+
 class Database {
     private $host = "127.0.0.1";
-    private $port = "3307";
+    private $port = "3306";
     private $db_name = "yuvalay_db";
     private $username = "root";
-    private $password = "";
+    private $password = "Krish@23072006";
     public $conn;
 
     public function getConnection() {

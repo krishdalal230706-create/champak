@@ -21,8 +21,9 @@ $custom_page = $stmt->fetch();
 if (!$custom_page) {
     // If admin is logged in, show draft as well
     if (session_status() === PHP_SESSION_NONE) {
-        session_start();
-    }
+    session_set_cookie_params(0);
+    session_start();
+}
     $is_admin = isset($_SESSION['user_role']) && in_array($_SESSION['user_role'], ['superadmin', 'admin', 'event_manager', 'resource_manager']);
     if ($is_admin) {
         $stmt = $conn->prepare("SELECT * FROM custom_pages WHERE slug = :slug");

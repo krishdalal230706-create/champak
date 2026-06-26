@@ -24,6 +24,49 @@ try {
         echo "users.email_verified column check completed.\n";
     }
 
+    // Alter users table to add is_verified
+    try {
+        $conn->exec("ALTER TABLE users ADD COLUMN is_verified TINYINT(1) DEFAULT 0");
+        echo "Added is_verified column to users table.\n";
+    } catch (Exception $e) {
+        // Column might already exist
+        echo "users.is_verified column check completed.\n";
+    }
+    
+    // Auto-verify default seeded admin user
+    try {
+        $conn->exec("UPDATE users SET email_verified = 1, is_verified = 1 WHERE email = 'admin@yuvalay.org'");
+        echo "Ensured default admin user is verified.\n";
+    } catch (Exception $e) {
+        echo "Error verifying default admin: " . $e->getMessage() . "\n";
+    }
+
+    // Alter users table to add google_id
+    try {
+        $conn->exec("ALTER TABLE users ADD COLUMN google_id VARCHAR(255) NULL UNIQUE AFTER id");
+        echo "Added google_id column to users table.\n";
+    } catch (Exception $e) {
+        echo "users.google_id column check completed.\n";
+    }
+
+    // Alter users table to make password_hash and mobile nullable
+    try {
+        $conn->exec("ALTER TABLE users MODIFY COLUMN password_hash VARCHAR(255) NULL");
+        $conn->exec("ALTER TABLE users MODIFY COLUMN mobile VARCHAR(20) NULL");
+        echo "Updated password_hash and mobile columns to be nullable.\n";
+    } catch (Exception $e) {
+        echo "users columns nullability update failed/already completed: " . $e->getMessage() . "\n";
+    }
+
+    // Ensure google_client_id exists in site_settings
+    try {
+        $stmt = $conn->prepare("INSERT INTO site_settings (setting_key, setting_value, category) VALUES ('google_client_id', '', 'Authentication') ON DUPLICATE KEY UPDATE setting_key = setting_key");
+        $stmt->execute();
+        echo "Ensured google_client_id setting exists in database.\n";
+    } catch (Exception $e) {
+        echo "google_client_id seeding failed: " . $e->getMessage() . "\n";
+    }
+
     // Create email_verification table
     echo "Creating email_verification table...\n";
     $conn->exec("CREATE TABLE IF NOT EXISTS `email_verification` (
@@ -378,6 +421,219 @@ try {
     $ins = $conn->prepare("INSERT INTO site_settings (setting_key, setting_value, category) VALUES (:key, :val, :cat) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
     foreach ($designs as $key => $info) {
         $ins->execute(['key' => $key, 'val' => $info[0], 'cat' => $info[1]]);
+    }
+
+    // Alter event_registrations table status column to VARCHAR to support new statuses
+    try {
+        $conn->exec("ALTER TABLE event_registrations MODIFY COLUMN status VARCHAR(50) DEFAULT 'Pending'");
+        echo "Successfully modified event_registrations status column to VARCHAR(50).\n";
+    } catch (Exception $e) {
+        echo "event_registrations status column modification check: " . $e->getMessage() . "\n";
+    }
+
+    // Alter users table to add membership fields
+    try {
+        $conn->exec("ALTER TABLE users ADD COLUMN membership_type VARCHAR(50) DEFAULT 'Normal'");
+        $conn->exec("ALTER TABLE users ADD COLUMN membership_status VARCHAR(50) DEFAULT 'FREE'");
+        $conn->exec("ALTER TABLE users ADD COLUMN payment_status VARCHAR(50) DEFAULT 'unpaid'");
+        $conn->exec("ALTER TABLE users ADD COLUMN payment_id VARCHAR(255) DEFAULT NULL");
+        $conn->exec("ALTER TABLE users ADD COLUMN order_id VARCHAR(255) DEFAULT NULL");
+        $conn->exec("ALTER TABLE users ADD COLUMN start_date DATETIME DEFAULT NULL");
+        $conn->exec("ALTER TABLE users ADD COLUMN expiry_date DATETIME DEFAULT NULL");
+        echo "Added membership and payment columns to users table.\n";
+    } catch (Exception $e) {
+        // Some columns might already exist, try adding individually to be safe
+        try { $conn->exec("ALTER TABLE users ADD COLUMN payment_status VARCHAR(50) DEFAULT 'unpaid'"); } catch(Exception $ex){}
+        try { $conn->exec("ALTER TABLE users ADD COLUMN payment_id VARCHAR(255) DEFAULT NULL"); } catch(Exception $ex){}
+        try { $conn->exec("ALTER TABLE users ADD COLUMN order_id VARCHAR(255) DEFAULT NULL"); } catch(Exception $ex){}
+        try { $conn->exec("ALTER TABLE users ADD COLUMN start_date DATETIME DEFAULT NULL"); } catch(Exception $ex){}
+        try { $conn->exec("ALTER TABLE users ADD COLUMN expiry_date DATETIME DEFAULT NULL"); } catch(Exception $ex){}
+        
+        // Also update existing column defaults
+        try { $conn->exec("ALTER TABLE users ALTER COLUMN membership_status SET DEFAULT 'FREE'"); } catch(Exception $ex){}
+        echo "users membership columns check completed.\n";
+    }
+
+    // Create user_badges table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `user_badges` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `badge_name` VARCHAR(100) NOT NULL,
+            `awarded_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "user_badges table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating user_badges table: " . $e->getMessage() . "\n";
+    }
+
+    // Create community_posts table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `community_posts` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `content` TEXT NOT NULL,
+            `department` VARCHAR(100) NOT NULL,
+            `type` ENUM('problem', 'idea', 'collaboration') DEFAULT 'problem',
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "community_posts table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating community_posts table: " . $e->getMessage() . "\n";
+    }
+
+    // Create project_groups table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `project_groups` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `title` VARCHAR(255) NOT NULL,
+            `description` TEXT NOT NULL,
+            `department` VARCHAR(100) NOT NULL,
+            `created_by` INT NOT NULL,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`created_by`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "project_groups table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating project_groups table: " . $e->getMessage() . "\n";
+    }
+
+    // Create workspace_bookings table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `workspace_bookings` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `booking_date` DATE NOT NULL,
+            `start_time` TIME NOT NULL,
+            `end_time` TIME NOT NULL,
+            `resource_type` VARCHAR(50) NOT NULL,
+            `purpose` VARCHAR(255) NULL,
+            `status` VARCHAR(20) DEFAULT 'Approved',
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "workspace_bookings table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating workspace_bookings table: " . $e->getMessage() . "\n";
+    }
+
+    // Create workspace_tasks table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `workspace_tasks` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `due_date` DATE NOT NULL,
+            `status` ENUM('pending', 'completed') DEFAULT 'pending',
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "workspace_tasks table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating workspace_tasks table: " . $e->getMessage() . "\n";
+    }
+
+    // Create forum_topics table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `forum_topics` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `content` TEXT NOT NULL,
+            `category` VARCHAR(100) NOT NULL,
+            `tags` VARCHAR(255) NULL,
+            `upvotes` INT DEFAULT 0,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "forum_topics table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating forum_topics table: " . $e->getMessage() . "\n";
+    }
+
+    // Create forum_replies table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `forum_replies` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `topic_id` INT NOT NULL,
+            `user_id` INT NOT NULL,
+            `content` TEXT NOT NULL,
+            `upvotes` INT DEFAULT 0,
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`topic_id`) REFERENCES `forum_topics`(`id`) ON DELETE CASCADE,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "forum_replies table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating forum_replies table: " . $e->getMessage() . "\n";
+    }
+
+    // Create forum_votes table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `forum_votes` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `item_id` INT NOT NULL,
+            `item_type` ENUM('topic', 'reply') NOT NULL,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "forum_votes table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating forum_votes table: " . $e->getMessage() . "\n";
+    }
+
+    // Create blogs table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `blogs` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `title` VARCHAR(255) NOT NULL,
+            `content` TEXT NOT NULL,
+            `category` VARCHAR(100) NOT NULL,
+            `banner_image` VARCHAR(255) NULL,
+            `author_name` VARCHAR(150) DEFAULT 'MakerSpace Admin',
+            `status` ENUM('draft', 'published') DEFAULT 'published',
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )");
+        echo "blogs table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating blogs table: " . $e->getMessage() . "\n";
+    }
+
+    // Create upgrade_requests table
+    try {
+        $conn->exec("CREATE TABLE IF NOT EXISTS `upgrade_requests` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `user_id` INT NOT NULL,
+            `requested_plan` VARCHAR(50) NOT NULL,
+            `billing_cycle` VARCHAR(50) NOT NULL,
+            `amount` DECIMAL(10,2) NOT NULL,
+            `coupon_code` VARCHAR(50) DEFAULT NULL,
+            `notes` TEXT DEFAULT NULL,
+            `status` VARCHAR(50) DEFAULT 'pending',
+            `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
+        )");
+        echo "upgrade_requests table verified.\n";
+    } catch (Exception $e) {
+        echo "Error creating upgrade_requests table: " . $e->getMessage() . "\n";
+    }
+
+    // Update existing user values to the new lowercase states
+    try {
+        $conn->exec("UPDATE users SET membership_type = 'normal' WHERE membership_type IN ('Normal', 'FREE', 'Free', '')");
+        $conn->exec("UPDATE users SET membership_type = 'maker_pro' WHERE membership_type = 'Paid'");
+        $conn->exec("UPDATE users SET membership_type = 'workstation_pro' WHERE membership_type = 'Workstation'");
+        $conn->exec("UPDATE users SET membership_status = 'active' WHERE membership_status IN ('FREE', 'active', 'ACTIVE', '')");
+        
+        // Update column defaults to match
+        $conn->exec("ALTER TABLE users MODIFY COLUMN membership_type VARCHAR(50) DEFAULT 'normal'");
+        $conn->exec("ALTER TABLE users MODIFY COLUMN membership_status VARCHAR(50) DEFAULT 'active'");
+        echo "Successfully updated users table state values and defaults.\n";
+    } catch (Exception $e) {
+        echo "users state values migration: " . $e->getMessage() . "\n";
     }
 
     echo "\n=== Migrations completed successfully! ===\n";

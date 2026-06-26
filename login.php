@@ -2,16 +2,32 @@
 /**
  * User Login Page Template
  */
-require_once __DIR__ . '/includes/header.php';
+if (session_status() === PHP_SESSION_NONE) {
+    session_set_cookie_params(0);
+    session_start();
+}
+
+// Clear temporary password reset session keys if they return to login
+if (isset($_SESSION['otp_verified_reset']) || isset($_SESSION['reset_email'])) {
+    unset($_SESSION['reset_email']);
+    unset($_SESSION['simulated_otp']);
+    unset($_SESSION['otp_verified_reset']);
+    unset($_SESSION['otp_verified']);
+    unset($_SESSION['reset_user_id']);
+}
 
 // Redirect if already logged in
-if ($is_logged_in) {
-    header("Location: /my-registrations.php");
+if (isset($_SESSION['user_id'])) {
+    header("Location: /index.php");
     exit;
 }
 
-$redirect = $_GET['redirect'] ?? '/my-registrations.php';
+$redirect = $_GET['redirect'] ?? '/index.php';
+
+require_once __DIR__ . '/includes/header.php';
 ?>
+<!-- Google Identity Services SDK -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 
 <!-- Login Section -->
 <section class="min-h-[calc(100vh-80px)] flex items-center bg-[#090909] py-16 relative overflow-hidden">
@@ -51,7 +67,7 @@ $redirect = $_GET['redirect'] ?? '/my-registrations.php';
         <div>
           <div class="flex justify-between items-center mb-1">
             <label class="block text-gray-400 font-semibold">Password</label>
-            <a href="#" class="text-xs text-brandGreen hover:underline">Forgot Password?</a>
+            <a href="/forgot-password.php" class="text-xs text-brandGreen hover:underline">Forgot Password?</a>
           </div>
           <div class="relative">
             <i class="fa-solid fa-key absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 text-sm"></i>
@@ -70,7 +86,8 @@ $redirect = $_GET['redirect'] ?? '/my-registrations.php';
         </button>
       </form>
 
-      <!-- Google login mock -->
+      <!-- Google login integration -->
+      <?php $google_client_id = getSetting('google_client_id', ''); ?>
       <div class="space-y-4">
         <div class="relative flex py-2 items-center">
             <div class="flex-grow border-t border-white/5"></div>
@@ -78,9 +95,13 @@ $redirect = $_GET['redirect'] ?? '/my-registrations.php';
             <div class="flex-grow border-t border-white/5"></div>
         </div>
 
-        <button onclick="mockGoogleLogin()" class="w-full text-center py-3 bg-brandBlack hover:bg-white/5 border border-white/10 rounded-xl text-gray-300 hover:text-white font-semibold text-xs transition-all flex items-center justify-center gap-2">
-          <i class="fa-brands fa-google text-sm"></i> Google Authentication
-        </button>
+        <?php if (!empty($google_client_id)): ?>
+          <div id="googleBtnContainer" class="w-full flex justify-center overflow-hidden rounded-xl"></div>
+        <?php else: ?>
+          <button onclick="alert('Google Sign-In is not configured yet. Set Google Client ID in the Admin Panel.')" class="w-full text-center py-3 bg-brandBlack hover:bg-white/5 border border-white/10 rounded-xl text-gray-400 hover:text-white font-semibold text-xs transition-all flex items-center justify-center gap-2">
+            <i class="fa-brands fa-google text-sm"></i> Google Sign-In (Pending Setup)
+          </button>
+        <?php endif; ?>
       </div>
 
       <div class="text-center text-xs text-gray-500 pt-2 border-t border-white/5">
@@ -113,11 +134,6 @@ $redirect = $_GET['redirect'] ?? '/my-registrations.php';
                 } else {
                     errDiv.innerText = data.message;
                     errDiv.classList.remove("hidden");
-                    if (data.not_verified) {
-                        setTimeout(() => {
-                            window.location.href = "/verify-email.php";
-                        }, 2000);
-                    }
                 }
             })
             .catch(err => {
@@ -128,9 +144,63 @@ $redirect = $_GET['redirect'] ?? '/my-registrations.php';
         });
     }
 
-    function mockGoogleLogin() {
-        alert("Google Oauth login flows would configure client redirects here in production.");
+    function handleCredentialResponse(response) {
+        const errDiv = document.getElementById("loginError");
+        if (!response.credential) {
+            errDiv.innerText = "Failed to obtain Google login credentials.";
+            errDiv.classList.remove("hidden");
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append("credential", response.credential);
+
+        fetch("/api.php?action=google-login", {
+            method: "POST",
+            body: formData
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === "success") {
+                errDiv.classList.add("hidden");
+                const redirectUrl = document.getElementById("redirectUrl").value;
+                window.location.href = redirectUrl;
+            } else {
+                errDiv.innerText = data.message;
+                errDiv.classList.remove("hidden");
+            }
+        })
+        .catch(err => {
+            console.error(err);
+            errDiv.innerText = "Network connection failed during Google Authentication.";
+            errDiv.classList.remove("hidden");
+        });
     }
+
+    <?php if (!empty($google_client_id)): ?>
+    window.addEventListener('load', () => {
+        if (typeof google !== 'undefined') {
+            google.accounts.id.initialize({
+                client_id: "<?php echo htmlspecialchars($google_client_id); ?>",
+                callback: handleCredentialResponse,
+                auto_select: false
+            });
+            google.accounts.id.renderButton(
+                document.getElementById("googleBtnContainer"),
+                { 
+                    theme: "dark", 
+                    size: "large", 
+                    width: document.getElementById("googleBtnContainer").clientWidth || 380,
+                    text: "continue_with",
+                    shape: "rectangular"
+                }
+            );
+            google.accounts.id.prompt(); // Shows Google One Tap prompt
+        } else {
+            console.error("Google Identity Services script failed to load.");
+        }
+    });
+    <?php endif; ?>
 </script>
 
 <?php
